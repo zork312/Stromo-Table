@@ -173,13 +173,32 @@ async function loadSeed() {
   } catch { /* offline and never loaded: the app still works with guests */ }
 }
 
-async function pullWebsite() {
+async function pullWebsite(quiet) {
   const r = await fetch(SITE_DECKS, { cache: 'no-cache' }); if (!r.ok) throw new Error('HTTP ' + r.status);
   const inc = libraryFromSiteDecks(await r.json(), now());
   const { lib, ps, ds } = mergeLibrary(S.library, inc, now());
   S.library = lib; saveLibrary(); dedupePlayers();
+  S.meta.pulledAt = now(); saveMeta();
+  if (quiet) return { ps, ds };
   return `Decks: ${ds.added} new, ${ds.updated} updated, ${ds.unchanged} unchanged` + (ds.renamed ? `, ${ds.renamed} renamed` : '') + (ds.retired ? `, ${ds.retired} retired` : '') + `. Players: ${ps.added} new.`;
 }
+
+// New players and decks show up on their own: whenever the app opens or comes back to the screen with signal,
+// it pulls the rankings site's deck list (at most every AUTO_PULL_MS). Same merge as "Pull from website", so nothing
+// is ever duplicated or deleted. Never during a game; quiet unless something new arrived.
+const AUTO_PULL_MS = 3 * 60 * 60 * 1000;
+async function autoPull() {
+  if (autoPull.busy || S.screen === 'play' || navigator.onLine === false || location.protocol === 'file:') return;
+  if (now() - (S.meta.pulledAt || 0) < AUTO_PULL_MS) return;
+  autoPull.busy = true;
+  try {
+    const { ps, ds } = await pullWebsite(true);
+    if (S.screen === 'play') return;
+    if (ps.added || ds.added) toast(`New from the rankings: ` + [ps.added && `${ps.added} player${ps.added > 1 ? 's' : ''}`, ds.added && `${ds.added} deck${ds.added > 1 ? 's' : ''}`].filter(Boolean).join(', ') + '.', 4000);
+    render();
+  } catch { /* no signal: try again next time */ } finally { autoPull.busy = false; }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') autoPull(); });
 
 // ------------------------------------------------------------------ game engine (port of GameState.kt)
 const seatInit = life => ({ life, poison: 0, counters: {}, cmd: {}, mana: [0, 0, 0, 0, 0, 0], blessing: false, conceded: false, outOrder: null, outTurn: null, outHow: null });
@@ -927,13 +946,13 @@ ACT.showLog = a => { const g = S.games[a.dataset.id], names = g.seats.map(x => p
 function renderSettings() {
   const games = Object.values(S.games);
   return `${head('Sync & settings')}
-  <div class="glass"><div class="label">Decks & Elo</div><p class="muted small">Pull the newest decks and Forge Elo from the rankings site. Nothing is ever deleted; decks that left Forge are marked retired.</p>
+  <div class="glass"><div class="label">Decks & Elo</div><p class="muted small">New players, decks and Forge Elo come from the rankings site on their own whenever the app opens with signal (every few hours). Pull now to get them straight away. Nothing is ever deleted; decks that left Forge are marked retired.</p>
     <button class="pill" data-act="pullWeb">Pull from website</button> <span class="muted small">${S.library.decks.length} decks · updated ${S.library.updatedAt ? dateStr(S.library.updatedAt) : 'never'}</span></div>
   <div class="glass"><div class="label">Backup file</div><p class="muted small">Your ${games.length} game${games.length === 1 ? '' : 's'} live on this device only. Save a backup file, or load one from another phone. Loading the same file twice never makes duplicates.</p>
     <div class="row"><button class="pill sec" data-act="exportFile">Save backup file</button><label class="pill sec" style="cursor:pointer">Load backup file<input type="file" accept=".json,application/json" id="importFile" hidden></label></div></div>
   <div class="glass"><div class="label">Home screen</div><p class="muted small">${isStandalone() ? 'Running as an installed app.' : 'Install it so it opens full screen and works offline.'}</p><button class="pill sec" data-act="install">How to add it to your home screen</button></div>
   <div class="glass"><div class="label">Android tablet</div><p class="muted small">There's also an Android app with the same games and Elo.</p><a class="pill sec" style="display:inline-block;text-decoration:none" href="../">Download page</a></div>
-  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261201-41da8353) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
+  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261202-24fce511) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
 }
 ACT.pullWeb = async a => { a.disabled = true; a.textContent = 'Pulling…'; try { toast(await pullWebsite(), 5000); } catch (e) { toast('Could not reach the website. Try again with signal.'); } render(); };
 ACT.exportFile = async () => {
@@ -993,4 +1012,5 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   render();
   await loadSeed();
   if (S.screen !== 'play') render();
+  autoPull();
 })();
