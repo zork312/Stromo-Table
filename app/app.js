@@ -512,7 +512,26 @@ ACT.life = a => { S.setupLife = +a.dataset.v; render(); };
 ACT.guide = a => { S.tableGuide = a.dataset.v === '1'; render(); };
 ACT.start = () => { if (S.setupSeats.length >= 2) startGame(); };
 ACT.pickDeck = (a, e) => { if (e.target.closest('[data-act="randomDeck"]')) return; go('decks', { i: +a.dataset.i }); };
-ACT.randomDeck = (a, e) => { e.stopPropagation(); const i = +a.dataset.i, x = S.setupSeats[i], l = decksOf(x.p); if (l.length) { x.d = l[rint(0, l.length - 1)].id; render(); } else toast(`${pname(x.p)} has no decks yet.`); };
+// Reroll: a random deck, but from the ones near the average Elo of the decks already picked, so the pod stays even.
+// Takes the decks within REROLL_BAND of that average (never the current one); if fewer than 3, the 3 closest instead.
+const REROLL_BAND = 60;
+function rerollPick(i) {
+  const x = S.setupSeats[i], all = decksOf(x.p); if (!all.length) return null;
+  const pool = all.length > 1 ? all.filter(d => d.id !== x.d) : all;
+  const oe = S.setupSeats.filter((_, j) => j !== i).map(y => guideElo(deck(y.d))).filter(v => v != null);
+  const rated = pool.filter(d => guideElo(d) != null);
+  if (!oe.length || !rated.length) return { d: pool[rint(0, pool.length - 1)], ref: null };
+  const ref = Math.round(oe.reduce((a, b) => a + b, 0) / oe.length), gap = d => Math.abs(guideElo(d) - ref);
+  let near = rated.filter(d => gap(d) <= REROLL_BAND);
+  if (near.length < 3) near = [...rated].sort((a, b) => gap(a) - gap(b)).slice(0, 3);
+  return { d: near[rint(0, near.length - 1)], ref };
+}
+ACT.randomDeck = (a, e) => {
+  e.stopPropagation(); const i = +a.dataset.i, x = S.setupSeats[i], r = rerollPick(i);
+  if (!r) { toast(`${pname(x.p)} has no decks yet.`); return; }
+  x.d = r.d.id; render();
+  if (r.ref != null) toast(`${r.d.title}: ${guideElo(r.d)} Elo, table average ${r.ref}.`, 2200);
+};
 ACT.fairPod = () => {
   const seats = S.setupSeats, has = d => guideElo(d) != null;
   if (!seats.some(x => x.d)) {
@@ -528,7 +547,22 @@ ACT.fairPod = () => {
 };
 
 // ------------------------------------------------------------------ deck picker
-const DP = { scope: 'mine', closest: true, retired: false, q: '' };
+const DP = { scope: 'mine', sort: 'closest', retired: false, q: '', colors: '', bracket: '', near: false };
+// Brackets from the rankings are text: '1–2', '2', '3', '4+' (Commander Spellbook). Group them the way the site shows them.
+const BRACKETS = ['1–2', '3', '4+'];
+const bracketGroup = b => { const n = parseInt(b, 10); return !n ? null : n <= 2 ? '1–2' : n === 3 ? '3' : '4+'; };
+const bracketRank = b => parseInt(b, 10) || 9;
+// Sort options for the deck picker: [key, label, compare]. 'closest' only shows once another deck is picked.
+const DP_SORTS = [
+  ['closest', 'Closest to table', null],
+  ['elo', 'Highest Elo', (a, b) => (guideElo(b) ?? -1e9) - (guideElo(a) ?? -1e9)],
+  ['elolow', 'Lowest Elo', (a, b) => (guideElo(a) ?? 1e9) - (guideElo(b) ?? 1e9)],
+  ['name', 'Name', (a, b) => a.title.localeCompare(b.title)],
+  ['win', 'Win %', (a, b) => (b.forgeWinPct ?? -1) - (a.forgeWinPct ?? -1)],
+  ['games', 'Most games', (a, b) => (b.forgeGames || 0) - (a.forgeGames || 0)],
+  ['bracket', 'Bracket', (a, b) => bracketRank(a.bracket) - bracketRank(b.bracket) || (guideElo(b) ?? 0) - (guideElo(a) ?? 0)],
+  ['builder', 'Builder', (a, b) => pname(ownerOf(a)).localeCompare(pname(ownerOf(b))) || a.title.localeCompare(b.title)],
+];
 function renderDeckPicker() {
   const i = S.params.i ?? 0, x = S.setupSeats[i]; if (!x) { S.screen = 'setup'; return renderSetup(); }
   const pid = x.p, owners = new Set([pid, player(pid)?.sharesWith].filter(Boolean));
@@ -537,21 +571,33 @@ function renderDeckPicker() {
   const ref = oe.length ? Math.round(oe.reduce((a, b) => a + b, 0) / oe.length) : null;
   const q = DP.q.trim().toLowerCase();
   let list = S.library.decks.filter(d => DP.scope === 'everyone' || owners.has(ownerOf(d))).filter(d => DP.retired || !d.retired)
-    .filter(d => !q || d.title.toLowerCase().includes(q) || (d.commanders || []).some(c => c.toLowerCase().includes(q)) || pname(ownerOf(d)).toLowerCase().includes(q));
-  list = (ref != null && DP.closest) ? list.sort((a, b) => (guideElo(a) == null ? 1e9 : Math.abs(guideElo(a) - ref)) - (guideElo(b) == null ? 1e9 : Math.abs(guideElo(b) - ref)))
-    : list.sort((a, b) => (guideElo(b) ?? 0) - (guideElo(a) ?? 0));
+    .filter(d => !q || d.title.toLowerCase().includes(q) || (d.commanders || []).some(c => c.toLowerCase().includes(q)) || pname(ownerOf(d)).toLowerCase().includes(q))
+    .filter(d => !DP.colors || [...DP.colors].every(c => c === 'C' ? !(d.colors || '').replace(/C/g, '') : (d.colors || '').includes(c)))
+    .filter(d => !DP.bracket || bracketGroup(d.bracket) === DP.bracket)
+    .filter(d => !DP.near || ref == null || (guideElo(d) != null && Math.abs(guideElo(d) - ref) <= 75));
+  const sortKey = DP.sort === 'closest' && ref == null ? 'elo' : DP.sort;
+  const cmp = sortKey === 'closest' ? (a, b) => (guideElo(a) == null ? 1e9 : Math.abs(guideElo(a) - ref)) - (guideElo(b) == null ? 1e9 : Math.abs(guideElo(b) - ref))
+    : DP_SORTS.find(o => o[0] === sortKey)[2];
+  list = list.sort(cmp);
+  const nFilters = (DP.colors ? 1 : 0) + (DP.bracket ? 1 : 0) + (DP.near && ref != null ? 1 : 0);
   const shown = list.slice(0, 150);
   return `${head(`Deck for ${pname(pid)}`, 'setup', `<button class="pill sec small" data-act="newDeck">+ New deck</button>`)}
   ${ref != null ? `<div class="muted small">Table so far: ${others.map(([p, d]) => `${esc(pname(p))}: ${esc(d.title)} (${guideElo(d) ?? '—'})`).join(' · ')}</div>
     <div class="small" style="color:var(--cyan);font-weight:600">Aim for about ${ref} ${S.tableGuide ? 'table' : 'Forge'} Elo. Green = within 25, yellow = within 75. It's only a guide, pick anything.</div>`
-    : `<div class="muted small">No other decks picked yet, so there's nothing to match. Sorted by Elo.</div>`}
+    : `<div class="muted small">No other decks picked yet, so there's nothing to match yet.</div>`}
   <div class="row"><button class="chip ${DP.scope === 'mine' ? 'on' : ''}" data-act="dp" data-k="scope" data-v="mine">${esc(pname(pid))}'s decks</button>
     <button class="chip ${DP.scope === 'everyone' ? 'on' : ''}" data-act="dp" data-k="scope" data-v="everyone">Everyone's</button>
-    ${ref != null ? `<button class="chip ${DP.closest ? 'on' : ''}" data-act="dp" data-k="closest">Closest first</button>` : ''}
+    ${ref != null ? `<button class="chip ${DP.near ? 'on' : ''}" data-act="dp" data-k="near">Within 75 Elo</button>` : ''}
     <button class="chip ${DP.retired ? 'on' : ''}" data-act="dp" data-k="retired">Retired</button></div>
+  <div class="row"><span class="muted small" style="font-weight:600">Colours</span>${[...'WUBRGC'].map(c => `<button class="chip ${DP.colors.includes(c) ? 'on' : ''}" data-act="dpcolor" data-c="${c}" style="border-color:${MANA_COLOR[c]};${DP.colors.includes(c) ? `background:${MANA_COLOR[c]};color:#0B0A26` : ''}" aria-label="${c === 'C' ? 'Colourless' : c}">${c}</button>`).join('')}</div>
+  <div class="row"><span class="muted small" style="font-weight:600">Bracket</span>${BRACKETS.map(b => `<button class="chip ${DP.bracket === b ? 'on' : ''}" data-act="dpbracket" data-v="${b}">${b}</button>`).join('')}
+    ${nFilters ? `<button class="pill sec small" data-act="dpclear">Clear filters</button>` : ''}</div>
   <input class="field" id="dpq" placeholder="Search deck, commander or builder" value="${esc(DP.q)}" autocomplete="off">
+  <div class="row" style="flex-wrap:nowrap"><span class="muted small grow">${list.length} deck${list.length === 1 ? '' : 's'}${nFilters ? ' match the filters' : ''}</span>
+    <label class="muted small" for="dpsort" style="font-weight:600">Sort</label>
+    <select class="field" id="dpsort" style="width:auto;flex:0 0 auto;padding:8px 12px">${DP_SORTS.filter(o => o[0] !== 'closest' || ref != null).map(o => `<option value="${o[0]}" ${o[0] === sortKey ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div>
   <div class="glass tap ${!x.d ? 'sel' : ''}" data-act="choose" data-id="">No deck / not listed</div>
-  ${shown.length ? '' : `<div class="muted">${DP.scope === 'mine' ? `No decks for ${esc(pname(pid))}. Try Everyone's, or add one.` : 'No decks match.'}</div>`}
+  ${shown.length ? '' : `<div class="muted">${nFilters || q ? 'No decks match. Try clearing the filters.' : DP.scope === 'mine' ? `No decks for ${esc(pname(pid))}. Try Everyone's, or add one.` : 'No decks match.'}</div>`}
   ${shown.map(d => { const ge = guideElo(d);
     return `<div class="glass tap ${d.id === x.d ? 'sel' : ''}" data-act="choose" data-id="${esc(d.id)}"><div class="row" style="flex-wrap:nowrap">
       <div class="grow"><b class="ellipsis" style="display:block">${esc(d.title)} ${pips(d.colors)}</b>
@@ -561,6 +607,10 @@ function renderDeckPicker() {
   ${list.length > shown.length ? `<div class="muted small">Showing the first ${shown.length} of ${list.length}. Search to narrow it down.</div>` : ''}`;
 }
 ACT.dp = a => { const k = a.dataset.k; if (k === 'scope') DP.scope = a.dataset.v; else DP[k] = !DP[k]; render(); };
+ACT.dpcolor = a => { const c = a.dataset.c; DP.colors = DP.colors.includes(c) ? DP.colors.replace(c, '') : DP.colors + c; render(); };
+ACT.dpbracket = a => { const b = a.dataset.v; DP.bracket = DP.bracket === b ? '' : b; render(); };
+ACT.dpclear = () => { DP.colors = ''; DP.bracket = ''; DP.near = false; render(); };
+document.addEventListener('change', e => { if (e.target.id === 'dpsort') { DP.sort = e.target.value; render(); } });
 ACT.choose = a => { const x = S.setupSeats[S.params.i]; if (x) x.d = a.dataset.id || null; history.back(); };
 ACT.newDeck = () => {
   const x = S.setupSeats[S.params.i];
@@ -952,7 +1002,7 @@ function renderSettings() {
     <div class="row"><button class="pill sec" data-act="exportFile">Save backup file</button><label class="pill sec" style="cursor:pointer">Load backup file<input type="file" accept=".json,application/json" id="importFile" hidden></label></div></div>
   <div class="glass"><div class="label">Home screen</div><p class="muted small">${isStandalone() ? 'Running as an installed app.' : 'Install it so it opens full screen and works offline.'}</p><button class="pill sec" data-act="install">How to add it to your home screen</button></div>
   <div class="glass"><div class="label">Android tablet</div><p class="muted small">There's also an Android app with the same games and Elo.</p><a class="pill sec" style="display:inline-block;text-decoration:none" href="../">Download page</a></div>
-  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261202-24fce511) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
+  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261202-565068ec) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
 }
 ACT.pullWeb = async a => { a.disabled = true; a.textContent = 'Pulling…'; try { toast(await pullWebsite(), 5000); } catch (e) { toast('Could not reach the website. Try again with signal.'); } render(); };
 ACT.exportFile = async () => {
