@@ -283,7 +283,7 @@ function describe(e, names) {
   if (e.k === 'poison') return `${who} poison ${signed(e.d)}${tagText(e, names)}`;
   if (e.k === 'c:mill') return `${who} milled ${signed(e.d)}${tagText(e, names)}`;
   if (e.k === 'decked') return e.v === 1 ? `${who} decked out (mill)${e.src != null ? ' by ' + srcName(e, names) : ''}` : `${who} not decked after all`;
-  if (e.k === 'krark') return `${who} cast with ${(e.x?.f || []).length} Krark trigger${(e.x?.f || []).length === 1 ? '' : 's'}: ${coinStr(e)} → ${e.d} cop${e.d === 1 ? 'y' : 'ies'}${e.v ? ', back to hand' : ''}`;
+  if (e.k === 'krark') return `${who} cast with ${(e.x?.f || []).length} Krark trigger${(e.x?.f || []).length === 1 ? '' : 's'}${e.x?.th ? `, ${e.x.th} Thumb${e.x.th > 1 ? 's' : ''}` : ''}: ${coinStr(e)} → ${e.d} cop${e.d === 1 ? 'y' : 'ies'}${e.v ? ', back to hand' : ''}`;
   if (e.k === 'tokens') return `${who} made ${e.d} ${(e.x?.type || 'token').toLowerCase()}${e.d === 1 ? '' : 's'}${e.x && e.d !== e.x.base ? ` (from ${e.x.base})` : ''}`;
   if (e.k === 'flip') return `${who} flipped a coin: ${e.d ? 'won' : 'lost'}`;
   if (e.k === 'seats') return 'Seats rearranged';
@@ -305,7 +305,7 @@ function describe(e, names) {
 // ------------------------------------------------------------------ Elo (port of Elo.kt): recomputed from all games every time
 function computeElo(games) {
   const P = new Map(), D = new Map();
-  const list = games.filter(g => g.endedAt && !g.voided).sort((a, b) => a.startedAt - b.startedAt || (a.id < b.id ? -1 : 1));
+  const list = games.filter(g => g.endedAt && !g.voided && !g.test).sort((a, b) => a.startedAt - b.startedAt || (a.id < b.id ? -1 : 1));
   for (const g of list) {
     const seats = g.seats.filter(s => s.place != null); if (seats.length < 2) continue;
     upd(P, seats.map(s => [s.player, s.place]));
@@ -382,7 +382,7 @@ function reseat(g, order) {
     return n;
   });
   const was = replay(g).active;
-  if (g.events.length) events.push({ t: now(), k: 'seats', s: -1, d: 0, v: mv(was) });
+  if (g.events.length || mv(was) !== was) events.push({ t: now(), k: 'seats', s: -1, d: 0, v: mv(was) });
   return { ...g, seats: order.map(o => g.seats[o]), events, updatedAt: now() };
 }
 function undo() { const g = live(); if (!g || !g.events.length) return; putGame({ ...g, events: g.events.slice(0, -1), updatedAt: now() }); refreshPlay(); }
@@ -462,7 +462,7 @@ const ACT = {};
 function renderHome() {
   const g = live(), r = ratings();
   const top = [...r.players].sort((a, b) => b[1].elo - a[1].elo).slice(0, 5);
-  const counted = Object.values(S.games).filter(x => x.endedAt && !x.voided).length;
+  const counted = Object.values(S.games).filter(x => x.endedAt && !x.voided && !x.test).length;
   return `
   <div class="brand"><img src="icons/icon-192.png" alt=""><div><h1>Stromo Table</h1><div class="muted small">Commander life tracker · ${S.library.players.length} players · ${S.library.decks.filter(d => !d.retired).length} decks</div></div></div>
   ${installBanner()}
@@ -739,7 +739,7 @@ function bindCenter(c) {
     held = true; const g = live(), last = g?.events.at(-1);
     if (!last) { toast('Nothing to undo.'); return; }
     const txt = describe(last, g.seats.map(x => pname(x.player))); undo(); toast('Undid: ' + txt); navigator.vibrate?.(30);
-  }, 550); });
+  }, 800); });
   const cancel = () => clearTimeout(h);
   c.addEventListener('pointerleave', cancel); c.addEventListener('pointercancel', cancel);
   c.addEventListener('pointerup', () => {
@@ -773,7 +773,7 @@ function panelHtml(g, i, flip) {
     <div class="swipehint"></div><div class="lifebox"><div class="life" data-life="${i}">40</div><div class="bubble"></div><button class="tagbtn" data-tag="${i}" hidden>Who? 🏷</button></div>
     <div class="who">${p?.art ? '' : portraitHtml(seat.player, 38)}<div class="names"><b>${esc(pname(seat.player))}</b>${d ? `<span>${esc(d.title)}</span>` : ''}</div>
       <button class="mini" data-mana="${i}">Mana</button><button class="mini" data-more="${i}" aria-label="Counters">•••</button></div>
-    <div class="chips"><div class="c"></div><div class="turnrow" hidden><span class="timer"></span><button class="pill small" data-endturn>End turn ▸</button></div></div>
+    <div class="chips"><div class="c"></div><div class="turnrow" hidden><span class="timer"></span><span class="yourturn">▸ turn</span></div></div>
     <div class="outcover"><b>OUT</b><span class="outwhy"></span><small>Mistake? Tap the centre button, then Undo.</small></div>
   </div>`;
 }
@@ -785,7 +785,7 @@ function holdRepeat(el, step, seat) {
     if (e.button > 0) return;
     e.preventDefault(); try { el.setPointerCapture(e.pointerId); } catch { }
     const x0 = e.clientX, y0 = e.clientY; let n = 0, h, held = false, drag = null;
-    const tick = () => { if (!held) { held = true; step(1); } step(n < 8 ? 1 : n < 20 ? 5 : 10); n++; h = setTimeout(tick, n < 8 ? 120 : 160); };
+    const tick = () => { if (!held) { held = true; step(1); } step(n < 10 ? 1 : n < 20 ? 5 : 10); n++; h = setTimeout(tick, n < 10 ? 150 : 170); };
     h = setTimeout(tick, 420);
     const move = ev => {
       if (held) return;
@@ -809,7 +809,13 @@ function holdRepeat(el, step, seat) {
 // inside your own panel do nothing. Hold still: the usual hold-to-repeat, and no drag can start after that.
 const DRAG_PX = 22, PULL_MIN = 34, PULL_STEP = 55;
 function toLocal(x, y) { return renderPlay.rot ? [y, innerWidth - x] : [x, y]; }
-function panelAt(x, y) { const p = document.elementFromPoint(x, y)?.closest('.panel'); return p ? +p.id.slice(1) : -1; }
+// A panel only counts once the finger is EDGE_PX inside it, so a pull that wobbles over an edge stays a pull.
+const EDGE_PX = 18;
+function panelAt(x, y, edge = 0) {
+  const p = document.elementFromPoint(x, y)?.closest('.panel'); if (!p) return -1;
+  if (edge) { const ok = [[edge, 0], [-edge, 0], [0, edge], [0, -edge]].every(([dx, dy]) => document.elementFromPoint(x + dx, y + dy)?.closest('.panel') === p); if (!ok) return -1; }
+  return +p.id.slice(1);
+}
 function dragStart(src, x, y) {
   const play = $('#play'); play.insertAdjacentHTML('beforeend', `<svg class="dragline"><polyline points=""/></svg>`);
   return { src, pts: [toLocal(x, y)], targets: [], left: false, circle: false, pull: 0, flip: $('#p' + src).classList.contains('flip'), line: play.querySelector('.dragline polyline') };
@@ -820,11 +826,11 @@ function pullHint(d, show) {
 }
 function dragMove(d, x, y) {
   const lp = toLocal(x, y); d.pts.push(lp);
-  const i = panelAt(x, y);
+  const i = panelAt(x, y, EDGE_PX);
   if (!d.left && i >= 0 && i !== d.src) { d.left = true; d.pull = 0; pullHint(d, false); $('#p' + d.src).classList.add('dragsrc'); }
   if (!d.left) {
     let dy = d.pts[0][1] - lp[1], dx = lp[0] - d.pts[0][0]; if (d.flip) dy = -dy;
-    d.pull = Math.abs(dy) >= PULL_MIN && Math.abs(dy) > 1.5 * Math.abs(dx) ? Math.sign(dy) * 10 * (1 + Math.floor((Math.abs(dy) - PULL_MIN) / PULL_STEP)) : 0;
+    d.pull = Math.abs(dy) >= PULL_MIN && Math.abs(dy) > Math.abs(dx) ? Math.sign(dy) * 10 * (1 + Math.floor((Math.abs(dy) - PULL_MIN) / PULL_STEP)) : 0;
     pullHint(d, true); return;
   }
   d.line.setAttribute('points', d.pts.map(p => p.join(',')).join(' '));
@@ -849,14 +855,15 @@ function drawPad() {
   const g = live(), names = g.seats.map(x => pname(x.player)), s = replay(g), P = PAD;
   const others = alive(s).filter(i => i !== P.src), everyone = others.every(i => P.targets.includes(i));
   const cmds = deck(g.seats[P.src].deck)?.commanders || [], tot = P.n * P.targets.length;
-  dialog(`<div class="pad" data-pad="1"><h2>${esc(names[P.src])} → ${everyone && others.length > 1 ? 'everyone' : P.targets.map(i => esc(names[i])).join(', ')}</h2>
+  dialog(`<div class="pad" data-pad="1"><h2>${esc(names[P.src])} hits${everyone && others.length > 1 ? ` all others (${others.length})` : ''}</h2>
+    <div class="row"><span class="muted small">Targets (tap to drop or add)</span>${others.map(i => `<button class="chip ${P.targets.includes(i) ? 'on' : ''}" data-pad-act="t:${i}">${esc(names[i])}</button>`).join('')}</div>
     <div class="row padnum"><button class="round" data-pad-act="n:-1">−</button><b>${P.n}</b><button class="round" data-pad-act="n:1">+</button>
       <span class="grow"></span>${[1, 2, 3, 4, 5, 6, 7, 8, 10].map(v => `<button class="chip ${P.n === v ? 'on' : ''}" data-pad-act="set:${v}">${v}</button>`).join('')}</div>
     <div class="row">${PAD_TYPES.map(([k, l]) => `<button class="chip ${P.ty === k ? 'on' : ''}" data-pad-act="ty:${k}">${l}</button>`).join('')}
       ${P.ty === 'cmd' && cmds.length >= 2 ? cmds.slice(0, 2).map((c, k) => `<button class="chip ${P.partner === k ? 'on' : ''}" data-pad-act="partner:${k}">${esc(c)}</button>`).join('') : ''}</div>
-    <div class="row">${others.length > 1 ? `<button class="chip ${everyone ? 'on' : ''}" data-pad-act="all">Everyone else</button>` : ''}
-      <button class="chip ${P.gain ? 'on' : ''}" data-pad-act="gain">${esc(names[P.src])} gains ${tot} (lifelink / drain)</button></div>
-    <div class="row"><button class="pill sec" data-pad-act="cancel">Cancel</button><button class="pill grow" data-pad-act="go">−${P.n} to ${P.targets.length === 1 ? esc(names[P.targets[0]]) : P.targets.length + ' players'}</button></div></div>`);
+    <div class="row">${others.length > 1 ? `<button class="chip ${everyone ? 'on' : ''}" data-pad-act="all">All others</button>` : ''}
+      <button class="chip ${P.gain ? 'on' : ''}" data-pad-act="gain">${P.gain ? '✓ ' : ''}${esc(names[P.src])} gains ${tot} (lifelink)</button></div>
+    <div class="row"><button class="pill sec" data-pad-act="cancel">Cancel</button><button class="pill grow" data-pad-act="go" ${P.targets.length ? '' : 'disabled'}>−${P.n} to ${P.targets.length === 1 ? esc(names[P.targets[0]]) : P.targets.length + ' players'}</button></div></div>`);
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-pad-act]'); if (!b || !PAD) return;
@@ -866,6 +873,7 @@ document.addEventListener('click', e => {
   else if (k === 'ty') P.ty = v;
   else if (k === 'partner') P.partner = +v;
   else if (k === 'gain') P.gain = !P.gain;
+  else if (k === 't') { const t = +v; P.targets = P.targets.includes(t) ? P.targets.filter(x => x !== t) : [...P.targets, t]; }
   else if (k === 'all') { const s = replay(g), others = alive(s).filter(i => i !== P.src); P.targets = others.every(i => P.targets.includes(i)) ? P.targets.slice(0, 1) : others; }
   else if (k === 'cancel') { PAD = null; closeDialog(); return; }
   else if (k === 'go') {
@@ -917,10 +925,9 @@ function bindPanel(i) {
     clearTimeout(ps.tagH); ps.tagH = setTimeout(refreshPlay, TAG_MS + 100); refreshPlay(); });
   holdRepeat(el.querySelector('.minus'), k => life(-k), i);
   holdRepeat(el.querySelector('.plus'), k => life(k), i);
-  el.querySelector('.life').addEventListener('click', () => openKeypad(i, life));
+
   el.querySelector('[data-mana]').addEventListener('click', () => { panelState[i].mana = !panelState[i].mana; refreshPlay(); });
   el.querySelector('[data-more]').addEventListener('click', () => openCounters(i));
-  el.querySelector('[data-endturn]').addEventListener('click', () => event('turn'));
   el.querySelector('[data-tag]').addEventListener('click', () => { const k = lastLossIdx(live(), i); if (k >= 0) openTag(i, k); });
   el.querySelector('.outcover').addEventListener('click', () => openCounters(i));
   const img = el.querySelector('.art'); if (img) img.addEventListener('load', () => placeCrown(i));
@@ -1060,6 +1067,7 @@ function openCounters(i) {
   const box = el.querySelector('.inpanel');
   box.addEventListener('click', e => {
     if (e.target.closest('[data-cdone]')) { box.remove(); return; }
+    if (e.target.closest('[data-keypad]')) { box.remove(); openKeypad(i, panelState[i].life); return; }
     const b = e.target.closest('[data-ev]'); if (!b) return;
     const [k, s, d, v, blame] = JSON.parse(b.dataset.ev);
     if (k === 'blame') { panelState[i].blame = v; const g = live(); fillCounters(box, i, g, replay(g), g.seats.map(x => pname(x.player))); return; }
@@ -1079,7 +1087,7 @@ function fillCounters(box, i, g, s, names) {
   const step = (label, v, ev, warn, blame) => `<div class="stepper"><span class="l">${esc(label)}</span><button data-ev='${JSON.stringify([ev[0], ev[1], -1, ev[2] ?? 0, blame ? 1 : 0])}'>−</button><span class="v ${warn ? 'warn' : ''}">${v}</span><button data-ev='${JSON.stringify([ev[0], ev[1], 1, ev[2] ?? 0, blame ? 1 : 0])}'>+</button></div>`;
   let h = `<div class="blame"><span class="muted small">From</span>${g.seats.map((_, j) => j === i ? '' : `<button class="chip ${bl === j ? 'on' : ''}" data-ev='${JSON.stringify(['blame', i, 0, j])}'>${esc(names[j])}</button>`).join('')}
     <button class="chip ${bl === -2 ? 'on' : ''}" data-ev='${JSON.stringify(['blame', i, 0, -2])}'>Self</button><button class="chip ${bl == null ? 'on' : ''}" data-ev='${JSON.stringify(['blame', i, 0, null])}'>?</button></div>`;
-  h += step('Life', st.life, ['life', i], false, true) + step('Poison', st.poison, ['poison', i], st.poison >= 7, true)
+  h += `<button class="pill sec small" data-keypad>⌨ Type a life total (add, subtract or set)</button>` + step('Life', st.life, ['life', i], false, true) + step('Poison', st.poison, ['poison', i], st.poison >= 7, true)
     + step('Cards milled', st.counters.mill || 0, ['c:mill', i], false, true)
     + `<button class="pill sec small" data-ev='${JSON.stringify(['decked', i, 0, st.milled ? 0 : 1, 1])}'>${st.milled ? 'Undo decked out' : 'Decked out (drew from an empty library)'}</button>`
     + `<div class="label">Commander damage taken</div>`;
@@ -1152,8 +1160,8 @@ function damageHtml(g, open) {
   const table = `<div class="tablewrap"><table class="t dmg"><tr><th>Player</th><th class="n">Lost</th><th class="n">Dealt</th><th class="n">Gained</th><th class="n">☠</th><th class="n">⚔</th><th class="n">Milled</th><th>Out</th></tr>
     ${R.map((x, i) => `<tr><td><b>${esc(names[i])}</b></td><td class="n">${x.lost}</td><td class="n">${x.dealt}</td><td class="n">${x.gained}</td><td class="n">${x.poison}</td><td class="n">${x.cmd}</td><td class="n">${x.milled}</td>
       <td class="small">${x.out ? `T${x.out.turn} ${outWord(x.out.how)}${x.out.by != null ? ' by ' + esc(names[x.out.by]) : x.out.how !== 'conceded' ? ` <span class="muted">(${esc(names[x.out.onTurnOf])}'s turn)</span>` : ''}` : ''}</td></tr>`).join('')}</table></div>`;
-  const detail = R.map((x, i) => x.lost > 0 ? `<div class="small"><b>${esc(names[i])}</b> lost ${x.lost}: ${parts(x.src).map(([k, v]) => `${esc(nm(k))} ${v}`).join(' · ')}
-    <span class="muted">· ${parts(x.ty).map(([k, v]) => `${k === '?' ? 'untagged' : dmgLabel(k).toLowerCase()} ${v}`).join(' · ')}</span></div>` : '').join('');
+  const detail = R.map((x, i) => x.lost > 0 ? `<div class="small"><b>${esc(names[i])}</b> lost ${x.lost}. By player: ${parts(x.src).map(([k, v]) => `${esc(nm(k))} ${v}`).join(' · ')}
+    <span class="muted">· by kind: ${parts(x.ty).map(([k, v]) => `${k === '?' ? 'untagged' : dmgLabel(k).toLowerCase()} ${v}`).join(' · ')}</span></div>` : '').join('');
   return table + detail + `<details ${open ? 'open' : ''}><summary class="small">Timeline (${rows.length})</summary><div class="log">${rows.map(r => `<div>${rowText(r, names)}</div>`).join('') || 'Nothing yet.'}</div></details>`;
 }
 
@@ -1202,7 +1210,7 @@ function krResultHtml(L) {
 // and "+1 token" effects. You choose the order of replacement effects, so the +1s go first: (base + adds) × 2^d × 3^t.
 const TK = { gid: null, seat: 0, base: 1, type: 'Creature', last: null };
 const TOKEN_TYPES = ['Creature', 'Treasure', 'Clue', 'Food', 'Blood', 'Other'];
-function tkCfg(pid) { S.meta.tok = S.meta.tok || {}; return S.meta.tok[pid] || (S.meta.tok[pid] = { dbl: 1, tpl: 0, add: 0 }); }
+function tkCfg(pid) { S.meta.tok = S.meta.tok || {}; return S.meta.tok[pid] || (S.meta.tok[pid] = { dbl: 0, tpl: 0, add: 0 }); }
 const tkTotal = (base, c) => base <= 0 ? 0 : (base + c.add) * Math.pow(2, c.dbl) * Math.pow(3, c.tpl);
 function tkStats(g, i) { const r = {}; for (const e of g.events) if (e.k === 'tokens' && e.s === i) r[e.x?.type || 'token'] = (r[e.x?.type || 'token'] || 0) + e.d; return r; }
 
@@ -1239,7 +1247,7 @@ const MENU_VIEWS = {
     <div class="row"><button class="pill big grow" data-m="kr:cast">Cast instant / sorcery<small>${N} flip${N === 1 ? '' : 's'}${c.thumbs ? ` × ${Math.pow(2, c.thumbs)} coins` : ''}</small></button><button class="pill sec" data-m="kr:flip">Single flip</button></div>
     ${L ? krResultHtml(L) : ''}
     <div class="muted small">Each trigger wins ${pct(p)}. On average ${(N * p).toFixed(1)} copies per cast; the spell stays on the stack ${pct(stay)} of the time and goes back to hand ${pct(1 - stay)}.
-      <button class="chip ${c.storm ? 'on' : ''}" data-m="kr:storm">Each cast +1 storm</button></div>
+      <button class="chip ${c.storm ? 'on' : ''}" data-m="kr:storm">${c.storm ? '✓ Casts add storm' : 'Casts add storm: off'}</button></div>
     <div class="label">${esc(names[i])} this game</div>
     <div class="small">${st.casts} casts · ${st.flips} flips · ${st.wins} won (${st.flips ? Math.round(st.wins * 100 / st.flips) : 0}%) · ${st.copies} copies · back to hand ${st.returned}× · best streak ${st.streak}</div>`;
   },
@@ -1262,7 +1270,7 @@ const MENU_VIEWS = {
     const { rows } = damageReport(g), a = s.active;
     const un = rows.filter(r => r.kind === 'life' && r.turn === s.turn && r.src == null && !r.ty);
     const recent = rows.filter(r => r.kind === 'life').slice(-12).reverse();
-    let h = un.length ? `<div class="glass tight"><b>${un.length} untagged this turn</b> <span class="muted small">${un.map(r => `${esc(names[r.s])} ${r.d}`).join(', ')}</span>
+    let h = un.length > 1 && dmgEdit < 0 ? `<div class="glass tight"><b>Tag all ${un.length} untagged this turn</b> <span class="muted small">${un.map(r => `${esc(names[r.s])} ${r.d}`).join(', ')}</span>
       <div class="row"><span class="muted small">All from ${esc(names[a])}:</span>${DMG_TYPES.slice(0, 3).map(([k, l]) => `<button class="chip" data-m="tagall:${k}">${l}</button>`).join('')}</div></div>` : '';
     h += `<div class="label">Recent life losses · tap one to tag it</div>`;
     h += recent.map(r => { const e = g.events[r.idx];
@@ -1272,8 +1280,8 @@ const MENU_VIEWS = {
   },
   table(g, s, names, msg) {
     return `${msg ? `<div class="roll">${esc(msg)}</div>` : ''}
-    <div class="label">Monarch 👑</div>${chipRow(names, j => s.monarch === j, j => `set:monarch:${s.monarch === j ? -1 : j}`)}
-    <div class="label">Initiative 🗝</div>${chipRow(names, j => s.initiative === j, j => `set:initiative:${s.initiative === j ? -1 : j}`)}
+    <div class="label">Monarch 👑</div>${chipRow(names, j => s.monarch === j, j => `set:monarch:${s.monarch === j ? -1 : j}`, `<button class="chip ${s.monarch < 0 ? 'on' : ''}" data-m="set:monarch:-1">None</button>`)}
+    <div class="label">Initiative 🗝</div>${chipRow(names, j => s.initiative === j, j => `set:initiative:${s.initiative === j ? -1 : j}`, `<button class="chip ${s.initiative < 0 ? 'on' : ''}" data-m="set:initiative:-1">None</button>`)}
     <div class="label">Day / night</div><div class="row">${[['☀ Day', 1], ['☾ Night', 2], ['Off', 0]].map(([l, v]) => `<button class="chip ${s.dayNight === v ? 'on' : ''}" data-m="dn:${v}">${l}</button>`).join('')}</div>
     <div class="label">Dice</div><div class="row"><button class="pill sec small" data-m="d20">d20</button><button class="pill sec small" data-m="d6">d6</button><button class="pill sec small" data-m="coin">Coin</button><button class="pill sec small" data-m="first">Random first player</button></div>
     <div class="label">Screen</div><div class="row"><button class="chip ${orientPref() === 'landscape' ? 'on' : ''}" data-m="orient:landscape">Always landscape</button><button class="chip ${orientPref() === 'auto' ? 'on' : ''}" data-m="orient:auto">Follow the phone</button>
@@ -1292,16 +1300,16 @@ const MENU_VIEWS = {
     ${row('Tap left / right half', '−1 / +1 when you lift your finger')}
     ${row('Hold still', 'keeps going: 1s, then 5s, then 10s')}
     ${row('Pull up / down', '±10, more the further you pull. The number shows before you let go; sideways or short moves do nothing')}
-    ${row('Tap the big number', 'keypad: add, subtract or set exact life')}
+    ${row('••• then ⌨', 'keypad: add, subtract or set an exact life total')}
     <div class="label">Damage</div>
     ${row('Drag onto another player', 'damage pad: amount, type, lifelink. Once your finger enters another panel it is a damage drag, never a ±10 pull')}
-    ${row('Drag across several', 'hits each player you cross')}
+    ${row('Drag across several', 'hits each player you cross; drop or add targets on the pad before you confirm')}
     ${row('Drag around and back', 'back onto the attacker after 2+ players: hits everyone (gold borders)')}
     ${row('"Who?" after a loss', 'tag who did it and how')}
     <div class="label">Centre button</div>
     ${row('Tap', 'this menu')}
-    ${row('Double-tap', 'next turn')}
-    ${row('Hold', 'undo the last change (it tells you what it undid)')}
+    ${row('Double-tap', 'next turn (the menu also has Next turn)')}
+    ${row('Hold (about 1 s)', 'undo the last change (it tells you what it undid)')}
     <div class="label">Phone</div>
     ${row('Shake hard 3 times', 'asks to restart with the same players (turn on under Table on iPhone)')}
     <div class="muted small">Nothing happens if a gesture isn't clear: a drag that ends back where it started with no clear pull changes nothing.</div>`;
@@ -1436,7 +1444,7 @@ function renderStats() {
     body = tonightHtml();
   } else {
     body = games.length ? games.map(g => { const w = g.seats.filter(x => x.place === 1).map(x => pname(x.player));
-      return `<div class="glass tap" data-go="game" data-id="${esc(g.id)}"><div class="row"><b class="grow">${g.voided ? '<span class="muted">(void)</span> ' : ''}${w.length ? '🏆 ' + esc(w.join(' & ')) : esc(g.winMethod || '')}</b><span class="muted small">${dateStr(g.startedAt)}</span></div>
+      return `<div class="glass tap" data-go="game" data-id="${esc(g.id)}"><div class="row"><b class="grow">${g.test ? '<span class="muted">(sample, not counted)</span> ' : ''}${g.voided ? '<span class="muted">(void)</span> ' : ''}${w.length ? '🏆 ' + esc(w.join(' & ')) : esc(g.winMethod || '')}</b><span class="muted small">${dateStr(g.startedAt)}</span></div>
         <div class="muted small">${g.seats.map(x => esc(pname(x.player))).join(' · ')} · ${esc(g.winMethod || '')} · ${g.turns} turns</div></div>`; }).join('')
       : `<div class="muted">No games yet.</div>`;
   }
@@ -1449,7 +1457,7 @@ function renderGameDetail() {
   const names = g.seats.map(x => pname(x.player));
   const order = g.seats.map((x, i) => [x, i]).sort((a, b) => (a[0].place ?? 99) - (b[0].place ?? 99));
   return `${head(dateStr(g.startedAt), 'stats')}
-  <div class="muted">${g.voided ? '<b style="color:var(--bad)">Void, not counted.</b> ' : ''}${esc(g.winMethod || '')} · ${g.turns} turns · ${duration((g.endedAt || g.updatedAt) - g.startedAt)} · started ${clock(g.startedAt)}</div>
+  <div class="muted">${g.test ? '<b style="color:var(--warn)">Sample game, never counted.</b> ' : ''}${g.voided ? '<b style="color:var(--bad)">Void, not counted.</b> ' : ''}${esc(g.winMethod || '')} · ${g.turns} turns · ${duration((g.endedAt || g.updatedAt) - g.startedAt)} · started ${clock(g.startedAt)}</div>
   ${order.map(([x]) => `<div class="glass"><div class="row" style="flex-wrap:nowrap"><b style="width:40px;font-size:20px;color:${x.place === 1 ? 'var(--gold)' : 'var(--muted)'}">${x.place === 1 ? '🏆' : x.place ? '#' + x.place : ''}</b>${portraitHtml(x.player, 44)}
     <div class="grow"><b>${esc(pname(x.player))}</b><div class="muted small">${esc(deck(x.deck)?.title ?? 'no deck')}${x.finalLife != null ? ` · life ${x.finalLife}` : ''}${x.outHow ? ` · out turn ${x.outTurn} (${x.outHow})` : ''}</div></div></div></div>`).join('')}
   <div class="h2">Damage</div>${damageHtml(g, false)}${krSummary(g)}
@@ -1464,7 +1472,7 @@ function krSummary(g) {
 }
 /** Tonight: every game started in the last 16 hours, added up per player. */
 function tonightHtml() {
-  const since = now() - 16 * 3600e3, games = Object.values(S.games).filter(g => g.startedAt >= since && !(g.voided && g.winMethod === 'Abandoned' && !g.events.length)).sort((a, b) => a.startedAt - b.startedAt);
+  const since = now() - 16 * 3600e3, games = Object.values(S.games).filter(g => g.startedAt >= since && !g.test && !(g.voided && g.winMethod === 'Abandoned' && !g.events.length)).sort((a, b) => a.startedAt - b.startedAt);
   if (!games.length) return `<div class="muted">No games in the last 16 hours.</div>`;
   const P = new Map(), get = id => P.get(id) || P.set(id, { games: 0, wins: 0, lost: 0, dealt: 0, cmd: 0, poison: 0, milled: 0, outs: 0, kills: 0, flips: 0, fwins: 0, ty: {} }).get(id);
   for (const g of games) {
@@ -1495,7 +1503,7 @@ function renderSettings() {
     <div class="row"><button class="pill sec" data-act="exportFile">Save backup file</button><label class="pill sec" style="cursor:pointer">Load backup file<input type="file" accept=".json,application/json" id="importFile" hidden></label></div></div>
   <div class="glass"><div class="label">Home screen</div><p class="muted small">${isStandalone() ? 'Running as an installed app.' : 'Install it so it opens full screen and works offline.'}</p><button class="pill sec" data-act="install">How to add it to your home screen</button></div>
   <div class="glass"><div class="label">Android tablet</div><p class="muted small">There's also an Android app with the same games and Elo.</p><a class="pill sec" style="display:inline-block;text-decoration:none" href="../">Download page</a></div>
-  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261205-11c384ec) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
+  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261205-e59b164f) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
 }
 ACT.pullWeb = async a => { a.disabled = true; a.textContent = 'Pulling…'; try { toast(await pullWebsite(), 5000); } catch (e) { toast('Could not reach the website. Try again with signal.'); } render(); };
 ACT.exportFile = async () => {
