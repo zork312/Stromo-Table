@@ -284,6 +284,7 @@ function describe(e, names) {
   if (e.k === 'c:mill') return `${who} milled ${signed(e.d)}${tagText(e, names)}`;
   if (e.k === 'decked') return e.v === 1 ? `${who} decked out (mill)${e.src != null ? ' by ' + srcName(e, names) : ''}` : `${who} not decked after all`;
   if (e.k === 'krark') return `${who} cast with ${(e.x?.f || []).length} Krark trigger${(e.x?.f || []).length === 1 ? '' : 's'}: ${coinStr(e)} → ${e.d} cop${e.d === 1 ? 'y' : 'ies'}${e.v ? ', back to hand' : ''}`;
+  if (e.k === 'tokens') return `${who} made ${e.d} ${(e.x?.type || 'token').toLowerCase()}${e.d === 1 ? '' : 's'}${e.x && e.d !== e.x.base ? ` (from ${e.x.base})` : ''}`;
   if (e.k === 'flip') return `${who} flipped a coin: ${e.d ? 'won' : 'lost'}`;
   if (e.k === 'seats') return 'Seats rearranged';
   if (e.k.startsWith('c:')) return `${who} ${(COUNTERS.find(c => c[0] === e.k.slice(2)) || [0, e.k.slice(2)])[1]} ${signed(e.d)}`;
@@ -1025,8 +1026,10 @@ function damageHtml(g, open) {
 const KR = { gid: null, seat: 0, last: null };
 const pct = p => Math.round(p * 100) + '%';
 function krCfg(pid) { S.meta.krark = S.meta.krark || {}; return S.meta.krark[pid] || (S.meta.krark[pid] = { trig: 1, thumbs: 0, storm: true }); }
+// Veyran and Roaming Throne make each Krark trigger happen one extra time each: Krarks × (1 + extra-trigger effects).
+const krTriggers = c => c.trig * (1 + (c.extra || 0));
 function krCast(g, i, single) {
-  const c = krCfg(g.seats[i].player), n = single ? 1 : c.trig, per = Math.pow(2, c.thumbs);
+  const c = krCfg(g.seats[i].player), n = single ? 1 : krTriggers(c), per = Math.pow(2, c.thumbs);
   const groups = Array.from({ length: n }, () => Array.from({ length: per }, () => Math.random() < .5 ? 1 : 0));
   const f = groups.map(gr => gr.some(Boolean) ? 1 : 0), wins = f.filter(Boolean).length;
   KR.last = { seat: i, groups, f, wins, losses: n - wins, single, t: now() };
@@ -1050,6 +1053,15 @@ function krResultHtml(L) {
   return `<div class="krres"><div class="coins">${coins}</div><b class="${L.wins ? 'good' : 'bad'}">${text}</b></div>`;
 }
 
+// ------------------------------------------------------------------ token multiplication
+// Doublers (Doubling Season, Parallel Lives, Anointed Procession, Mondrak...) ×2 each, triplers (Ojer Taq) ×3 each,
+// and "+1 token" effects. You choose the order of replacement effects, so the +1s go first: (base + adds) × 2^d × 3^t.
+const TK = { gid: null, seat: 0, base: 1, type: 'Creature', last: null };
+const TOKEN_TYPES = ['Creature', 'Treasure', 'Clue', 'Food', 'Blood', 'Other'];
+function tkCfg(pid) { S.meta.tok = S.meta.tok || {}; return S.meta.tok[pid] || (S.meta.tok[pid] = { dbl: 1, tpl: 0, add: 0 }); }
+const tkTotal = (base, c) => base <= 0 ? 0 : (base + c.add) * Math.pow(2, c.dbl) * Math.pow(3, c.tpl);
+function tkStats(g, i) { const r = {}; for (const e of g.events) if (e.k === 'tokens' && e.s === i) r[e.x?.type || 'token'] = (r[e.x?.type || 'token'] || 0) + e.d; return r; }
+
 // ------------------------------------------------------------------ seat map (setup and mid-game)
 function seatMapHtml(names, pick, attr) {
   const rows = layout(names.length, false);
@@ -1058,7 +1070,7 @@ function seatMapHtml(names, pick, attr) {
 }
 
 // ------------------------------------------------------------------ table menu (centre button): tabs down the side
-const MENU_TABS = [['turn', '⏭', 'Turn'], ['coins', '🪙', 'Krark'], ['dmg', '💥', 'Damage'], ['table', '👑', 'Table'], ['seats', '🔄', 'Seats'], ['log', '📜', 'Log'], ['game', '⚑', 'Game']];
+const MENU_TABS = [['turn', '⏭', 'Turn'], ['coins', '🪙', 'Krark'], ['tokens', '✖️', 'Tokens'], ['dmg', '💥', 'Damage'], ['table', '👑', 'Table'], ['seats', '🔄', 'Seats'], ['log', '📜', 'Log'], ['game', '⚑', 'Game']];
 let menuTab = 'turn', dmgEdit = -1, seatPick = -1;
 const chipRow = (names, isOn, act, extra = '') => `<div class="row">${names.map((n, j) => `<button class="chip ${isOn(j) ? 'on' : ''}" data-m="${act(j)}">${esc(n)}</button>`).join('')}${extra}</div>`;
 const MENU_VIEWS = {
@@ -1074,17 +1086,33 @@ const MENU_VIEWS = {
   },
   coins(g, s, names) {
     if (KR.gid !== g.id) { KR.gid = g.id; KR.seat = s.active; KR.last = null; }
-    const i = Math.min(KR.seat, names.length - 1), c = krCfg(g.seats[i].player), p = 1 - Math.pow(.5, Math.pow(2, c.thumbs)), stay = Math.pow(p, c.trig), st = krStats(g, i);
+    const i = Math.min(KR.seat, names.length - 1), c = krCfg(g.seats[i].player), p = 1 - Math.pow(.5, Math.pow(2, c.thumbs)), N = krTriggers(c), stay = Math.pow(p, N), st = krStats(g, i);
     const L = KR.last && KR.last.seat === i ? KR.last : null;
     return `${chipRow(names, j => j === i, j => `kr:seat:${j}`)}
-    <div class="krgrid"><div class="stepper"><span class="l">Krark triggers<small>Krark, Sakashima copies, doublers</small></span><button data-m="kr:trig:-1">−</button><span class="v">${c.trig}</span><button data-m="kr:trig:1">+</button></div>
+    <div class="krgrid"><div class="stepper"><span class="l">Krarks<small>Krark, Sakashima and other copies</small></span><button data-m="kr:trig:-1">−</button><span class="v">${c.trig}</span><button data-m="kr:trig:1">+</button></div>
+      <div class="stepper"><span class="l">Extra triggers<small>Veyran, Roaming Throne: +1 each</small></span><button data-m="kr:extra:-1">−</button><span class="v">${c.extra || 0}</span><button data-m="kr:extra:1">+</button></div>
       <div class="stepper"><span class="l">Krark's Thumbs<small>flip 2, keep the better one</small></span><button data-m="kr:thumbs:-1">−</button><span class="v">${c.thumbs}</span><button data-m="kr:thumbs:1">+</button></div></div>
-    <div class="row"><button class="pill big grow" data-m="kr:cast">Cast instant / sorcery</button><button class="pill sec" data-m="kr:flip">Single flip</button></div>
+    <div class="row"><button class="pill big grow" data-m="kr:cast">Cast instant / sorcery<small>${N} flip${N === 1 ? '' : 's'}${c.thumbs ? ` × ${Math.pow(2, c.thumbs)} coins` : ''}</small></button><button class="pill sec" data-m="kr:flip">Single flip</button></div>
     ${L ? krResultHtml(L) : ''}
-    <div class="muted small">Each trigger wins ${pct(p)}. On average ${(c.trig * p).toFixed(1)} copies per cast; the spell stays on the stack ${pct(stay)} of the time and goes back to hand ${pct(1 - stay)}.
+    <div class="muted small">Each trigger wins ${pct(p)}. On average ${(N * p).toFixed(1)} copies per cast; the spell stays on the stack ${pct(stay)} of the time and goes back to hand ${pct(1 - stay)}.
       <button class="chip ${c.storm ? 'on' : ''}" data-m="kr:storm">Each cast +1 storm</button></div>
     <div class="label">${esc(names[i])} this game</div>
     <div class="small">${st.casts} casts · ${st.flips} flips · ${st.wins} won (${st.flips ? Math.round(st.wins * 100 / st.flips) : 0}%) · ${st.copies} copies · back to hand ${st.returned}× · best streak ${st.streak}</div>`;
+  },
+  tokens(g, s, names) {
+    if (TK.gid !== g.id) { TK.gid = g.id; TK.seat = s.active; TK.last = null; }
+    const i = Math.min(TK.seat, names.length - 1), c = tkCfg(g.seats[i].player), total = tkTotal(TK.base, c), st = tkStats(g, i);
+    const step = (label, sub, k, v) => `<div class="stepper"><span class="l">${label}<small>${sub}</small></span><button data-m="tk:${k}:-1">−</button><span class="v">${v}</span><button data-m="tk:${k}:1">+</button></div>`;
+    const mult = `${c.add ? `(${TK.base} + ${c.add})` : TK.base}${c.dbl ? ` × ${Math.pow(2, c.dbl)}` : ''}${c.tpl ? ` × ${Math.pow(3, c.tpl)}` : ''}`;
+    return `${chipRow(names, j => j === i, j => `tk:seat:${j}`)}
+    <div class="krgrid">${step('Doublers ×2', 'Doubling Season, Parallel Lives, Mondrak…', 'dbl', c.dbl)}${step('Triplers ×3', 'Ojer Taq…', 'tpl', c.tpl)}
+      ${step('+1 effects', 'one more token each, applied first', 'add', c.add)}${step('Making', 'tokens before doublers', 'base', TK.base)}</div>
+    <div class="row">${[1, 2, 3, 4, 5, 10].map(n => `<button class="chip ${TK.base === n ? 'on' : ''}" data-m="tk:set:${n}">${n}</button>`).join('')}</div>
+    <div class="krres"><div class="tkbig">${total}</div><span class="muted small">${mult} = ${total} token${total === 1 ? '' : 's'}</span></div>
+    <div class="row">${TOKEN_TYPES.map(t => `<button class="chip ${TK.type === t ? 'on' : ''}" data-m="tk:type:${t}">${t}</button>`).join('')}</div>
+    <button class="pill big" data-m="tk:make" ${total ? '' : 'disabled'}>Make ${total} ${TK.type.toLowerCase()}${total === 1 ? '' : 's'}<small>adds it to the log and the tally below</small></button>
+    ${TK.last && TK.last.seat === i ? `<div class="small" style="color:var(--good)">Made ${TK.last.n} ${esc(TK.last.type.toLowerCase())}${TK.last.n === 1 ? '' : 's'}. Undo takes it back.</div>` : ''}
+    <div class="label">${esc(names[i])} this game</div><div class="small">${Object.entries(st).map(([t, n]) => `${n} ${esc(t.toLowerCase())}`).join(' · ') || 'No tokens made yet.'}</div>`;
   },
   dmg(g, s, names) {
     const { rows } = damageReport(g), a = s.active;
@@ -1152,11 +1180,24 @@ document.addEventListener('click', e => {
     case 'kr': {
       const i = Math.min(KR.seat, n - 1), c = krCfg(g.seats[i].player);
       if (x === 'seat') KR.seat = +y;
-      else if (x === 'trig') c.trig = Math.max(1, Math.min(16, c.trig + +y));
+      else if (x === 'trig') c.trig = Math.max(1, Math.min(8, c.trig + +y));
+      else if (x === 'extra') c.extra = Math.max(0, Math.min(6, (c.extra || 0) + +y));
       else if (x === 'thumbs') c.thumbs = Math.max(0, Math.min(3, c.thumbs + +y));
       else if (x === 'storm') c.storm = !c.storm;
       else if (x === 'cast') krCast(g, i, false);
       else if (x === 'flip') krCast(g, i, true);
+      saveMeta(); return openMenu();
+    }
+    case 'tk': {
+      const i = Math.min(TK.seat, n - 1), c = tkCfg(g.seats[i].player), d = +y;
+      if (x === 'seat') { TK.seat = +y; TK.last = null; }
+      else if (x === 'dbl') c.dbl = Math.max(0, Math.min(8, c.dbl + d));
+      else if (x === 'tpl') c.tpl = Math.max(0, Math.min(4, c.tpl + d));
+      else if (x === 'add') c.add = Math.max(0, Math.min(10, c.add + d));
+      else if (x === 'base') TK.base = Math.max(0, Math.min(999, TK.base + d));
+      else if (x === 'set') TK.base = +y;
+      else if (x === 'type') TK.type = y;
+      else if (x === 'make') { const t = tkTotal(TK.base, c); if (t) { event('tokens', i, t, 0, { x: { base: TK.base, dbl: c.dbl, tpl: c.tpl, add: c.add, type: TK.type } }); TK.last = { seat: i, n: t, type: TK.type }; } }
       saveMeta(); return openMenu();
     }
     case 'dedit': dmgEdit = dmgEdit === +x ? -1 : +x; return openMenu();
@@ -1248,7 +1289,9 @@ function renderGameDetail() {
 function krSummary(g) {
   const names = g.seats.map(x => pname(x.player));
   const lines = g.seats.map((_, i) => [i, krStats(g, i)]).filter(([, r]) => r.flips);
-  return lines.length ? `<div class="h2">Coin flips</div>${lines.map(([i, r]) => `<div class="small"><b>${esc(names[i])}</b>: ${r.casts} Krark casts · ${r.flips} flips · ${r.wins} won (${Math.round(r.wins * 100 / r.flips)}%) · ${r.copies} copies · back to hand ${r.returned}×</div>`).join('')}` : '';
+  const tk = g.seats.map((_, i) => [i, tkStats(g, i)]).filter(([, r]) => Object.keys(r).length);
+  const tkHtml = tk.length ? `<div class="h2">Tokens made</div>${tk.map(([i, r]) => `<div class="small"><b>${esc(names[i])}</b>: ${Object.entries(r).map(([t, n]) => `${n} ${esc(t.toLowerCase())}`).join(' · ')}</div>`).join('')}` : '';
+  return tkHtml + (lines.length ? `<div class="h2">Coin flips</div>${lines.map(([i, r]) => `<div class="small"><b>${esc(names[i])}</b>: ${r.casts} Krark casts · ${r.flips} flips · ${r.wins} won (${Math.round(r.wins * 100 / r.flips)}%) · ${r.copies} copies · back to hand ${r.returned}×</div>`).join('')}` : '');
 }
 /** Tonight: every game started in the last 16 hours, added up per player. */
 function tonightHtml() {
@@ -1283,7 +1326,7 @@ function renderSettings() {
     <div class="row"><button class="pill sec" data-act="exportFile">Save backup file</button><label class="pill sec" style="cursor:pointer">Load backup file<input type="file" accept=".json,application/json" id="importFile" hidden></label></div></div>
   <div class="glass"><div class="label">Home screen</div><p class="muted small">${isStandalone() ? 'Running as an installed app.' : 'Install it so it opens full screen and works offline.'}</p><button class="pill sec" data-act="install">How to add it to your home screen</button></div>
   <div class="glass"><div class="label">Android tablet</div><p class="muted small">There's also an Android app with the same games and Elo.</p><a class="pill sec" style="display:inline-block;text-decoration:none" href="../">Download page</a></div>
-  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261205-d9def70a) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
+  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261205-9582027c) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
 }
 ACT.pullWeb = async a => { a.disabled = true; a.textContent = 'Pulling…'; try { toast(await pullWebsite(), 5000); } catch (e) { toast('Could not reach the website. Try again with signal.'); } render(); };
 ACT.exportFile = async () => {

@@ -299,3 +299,6 @@ html.rot .center { width: 64px; height: 64px; border-width: 4px; } html.rot .cen
 .tagbox { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 12px; background: rgba(11,10,38,.6); border: 1px solid var(--cyan); }
 .tagbox .pill { align-self: flex-start; }
 html.rot #toast { left: 50%; top: 50%; bottom: auto; transform: translate(-50%, -50%) rotate(90deg); max-width: calc(var(--vh, 100vh) - 32px); }
+.tkbig { font-size: 46px; font-weight: 900; line-height: 1; color: var(--gold); text-shadow: 0 4px 20px #000; }
+@media (max-height: 430px) { .krgrid .stepper button { width: 36px; height: 36px; } .krgrid .stepper .v { min-width: 30px; } }
+@media (max-height: 430px) { .rail { gap: 0; padding: 4px; } .rail button { padding: 2px; font-size: 9.5px; } .rail button span { font-size: 15px; } }
