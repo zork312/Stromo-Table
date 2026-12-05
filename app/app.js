@@ -284,6 +284,7 @@ function describe(e, names) {
   if (e.k === 'c:mill') return `${who} milled ${signed(e.d)}${tagText(e, names)}`;
   if (e.k === 'decked') return e.v === 1 ? `${who} decked out (mill)${e.src != null ? ' by ' + srcName(e, names) : ''}` : `${who} not decked after all`;
   if (e.k === 'krark') return `${who} cast with ${(e.x?.f || []).length} Krark trigger${(e.x?.f || []).length === 1 ? '' : 's'}${e.x?.th ? `, ${e.x.th} Thumb${e.x.th > 1 ? 's' : ''}` : ''}: ${coinStr(e)} → ${e.d} cop${e.d === 1 ? 'y' : 'ies'}${e.v ? ', back to hand' : ''}`;
+  if (e.k === 'tokens' && e.x?.each) return `${who} made ${e.x.each} each of Clue, Food and Treasure (${e.d} tokens, ${e.x.manu} Academy Manufactor${e.x.manu > 1 ? 's' : ''}, from ${e.x.base})`;
   if (e.k === 'tokens') return `${who} made ${e.d} ${(e.x?.type || 'token').toLowerCase()}${e.d === 1 ? '' : 's'}${e.x && e.d !== e.x.base ? ` (from ${e.x.base})` : ''}`;
   if (e.k === 'flip') return `${who} flipped a coin: ${e.d ? 'won' : 'lost'}`;
   if (e.k === 'seats') return 'Seats rearranged';
@@ -1212,7 +1213,15 @@ const TK = { gid: null, seat: 0, base: 1, type: 'Creature', last: null };
 const TOKEN_TYPES = ['Creature', 'Treasure', 'Clue', 'Food', 'Blood', 'Other'];
 function tkCfg(pid) { S.meta.tok = S.meta.tok || {}; return S.meta.tok[pid] || (S.meta.tok[pid] = { dbl: 0, tpl: 0, add: 0 }); }
 const tkTotal = (base, c) => base <= 0 ? 0 : (base + c.add) * Math.pow(2, c.dbl) * Math.pow(3, c.tpl);
-function tkStats(g, i) { const r = {}; for (const e of g.events) if (e.k === 'tokens' && e.s === i) r[e.x?.type || 'token'] = (r[e.x?.type || 'token'] || 0) + e.d; return r; }
+function tkStats(g, i) {
+  const r = {}, add = (t, n) => r[t] = (r[t] || 0) + n;
+  for (const e of g.events) if (e.k === 'tokens' && e.s === i) { if (e.x?.each) MANU_TYPES.forEach(t => add(t, e.x.each)); else add(e.x?.type || 'token', e.d); }
+  return r;
+}
+// Academy Manufactor: a Clue, Food or Treasure becomes one of each. Each extra Manufactor triples that again
+// (rulings: 2 Manufactors = 3× each, 18 = 129,140,163× each), so per kind it's 3^(Manufactors − 1) times the count.
+const MANU_TYPES = ['Clue', 'Food', 'Treasure'];
+const tkEach = (base, c) => c.manu > 0 && MANU_TYPES.includes(TK.type) ? tkTotal(base, c) * Math.pow(3, c.manu - 1) : 0;
 
 // ------------------------------------------------------------------ seat map (setup and mid-game)
 function seatMapHtml(names, pick, attr) {
@@ -1253,17 +1262,20 @@ const MENU_VIEWS = {
   },
   tokens(g, s, names) {
     if (TK.gid !== g.id) { TK.gid = g.id; TK.seat = s.active; TK.last = null; }
-    const i = Math.min(TK.seat, names.length - 1), c = tkCfg(g.seats[i].player), total = tkTotal(TK.base, c), st = tkStats(g, i);
+    const i = Math.min(TK.seat, names.length - 1), c = tkCfg(g.seats[i].player), each = tkEach(TK.base, c), total = each ? each * 3 : tkTotal(TK.base, c), st = tkStats(g, i);
     const step = (label, sub, k, v) => `<div class="stepper"><span class="l">${label}<small>${sub}</small></span><button data-m="tk:${k}:-1">−</button><span class="v">${v}</span><button data-m="tk:${k}:1">+</button></div>`;
-    const mult = `${c.add ? `(${TK.base} + ${c.add})` : TK.base}${c.dbl ? ` × ${Math.pow(2, c.dbl)}` : ''}${c.tpl ? ` × ${Math.pow(3, c.tpl)}` : ''}`;
+    const mult = `${c.add ? `(${TK.base} + ${c.add})` : TK.base}${c.dbl ? ` × ${Math.pow(2, c.dbl)}` : ''}${c.tpl ? ` × ${Math.pow(3, c.tpl)}` : ''}${each && c.manu > 1 ? ` × ${Math.pow(3, c.manu - 1)}` : ''}`;
+    const manuNote = c.manu && !MANU_TYPES.includes(TK.type) ? `<div class="muted small">Academy Manufactor only changes Clues, Food and Treasure.</div>` : '';
     return `${chipRow(names, j => j === i, j => `tk:seat:${j}`)}
     <div class="krgrid">${step('Doublers ×2', 'Doubling Season, Parallel Lives, Mondrak…', 'dbl', c.dbl)}${step('Triplers ×3', 'Ojer Taq…', 'tpl', c.tpl)}
-      ${step('+1 effects', 'one more token each, applied first', 'add', c.add)}${step('Making', 'tokens before doublers', 'base', TK.base)}</div>
+      ${step('+1 effects', 'one more token each, applied first', 'add', c.add)}${step('Academy Manufactors', 'Clue/Food/Treasure → one of each', 'manu', c.manu || 0)}
+      ${step('Making', 'tokens before doublers', 'base', TK.base)}</div>
     <div class="row">${[1, 2, 3, 4, 5, 10].map(n => `<button class="chip ${TK.base === n ? 'on' : ''}" data-m="tk:set:${n}">${n}</button>`).join('')}</div>
-    <div class="krres"><div class="tkbig">${total}</div><span class="muted small">${mult} = ${total} token${total === 1 ? '' : 's'}</span></div>
+    <div class="krres">${each ? `<div class="tkbig">${each} each</div><span class="muted small">${mult} = ${each} Clue${each === 1 ? '' : 's'}, ${each} Food, ${each} Treasure${each === 1 ? '' : 's'} (${total} tokens)</span>`
+      : `<div class="tkbig">${total}</div><span class="muted small">${mult} = ${total} token${total === 1 ? '' : 's'}</span>`}</div>${manuNote}
     <div class="row">${TOKEN_TYPES.map(t => `<button class="chip ${TK.type === t ? 'on' : ''}" data-m="tk:type:${t}">${t}</button>`).join('')}</div>
-    <button class="pill big" data-m="tk:make" ${total ? '' : 'disabled'}>Make ${total} ${TK.type.toLowerCase()}${total === 1 ? '' : 's'}<small>adds it to the log and the tally below</small></button>
-    ${TK.last && TK.last.seat === i ? `<div class="small" style="color:var(--good)">Made ${TK.last.n} ${esc(TK.last.type.toLowerCase())}${TK.last.n === 1 ? '' : 's'}. Undo takes it back.</div>` : ''}
+    <button class="pill big" data-m="tk:make" ${total ? '' : 'disabled'}>${each ? `Make ${each} of each` : `Make ${total} ${TK.type.toLowerCase()}${total === 1 ? '' : 's'}`}<small>adds it to the log and the tally below</small></button>
+    ${TK.last && TK.last.seat === i ? `<div class="small" style="color:var(--good)">Made ${TK.last.label || `${TK.last.n} ${esc(TK.last.type.toLowerCase())}${TK.last.n === 1 ? '' : 's'}`}. Undo takes it back.</div>` : ''}
     <div class="label">${esc(names[i])} this game</div><div class="small">${Object.entries(st).map(([t, n]) => `${n} ${esc(t.toLowerCase())}`).join(' · ') || 'No tokens made yet.'}</div>`;
   },
   dmg(g, s, names) {
@@ -1373,7 +1385,10 @@ document.addEventListener('click', e => {
       else if (x === 'base') TK.base = Math.max(0, Math.min(999, TK.base + d));
       else if (x === 'set') TK.base = +y;
       else if (x === 'type') TK.type = y;
-      else if (x === 'make') { const t = tkTotal(TK.base, c); if (t) { event('tokens', i, t, 0, { x: { base: TK.base, dbl: c.dbl, tpl: c.tpl, add: c.add, type: TK.type } }); TK.last = { seat: i, n: t, type: TK.type }; } }
+      else if (x === 'manu') c.manu = Math.max(0, Math.min(18, (c.manu || 0) + d));
+      else if (x === 'make') { const each = tkEach(TK.base, c), t = each ? each * 3 : tkTotal(TK.base, c);
+        if (t) { event('tokens', i, t, 0, { x: { base: TK.base, dbl: c.dbl, tpl: c.tpl, add: c.add, manu: c.manu || 0, type: each ? 'Clue, Food and Treasure' : TK.type, ...(each ? { each } : {}) } });
+          TK.last = { seat: i, n: t, type: TK.type, label: each ? `${each} each of Clue, Food and Treasure` : '' }; } }
       saveMeta(); return openMenu();
     }
     case 'dedit': dmgEdit = dmgEdit === +x ? -1 : +x; return openMenu();
@@ -1503,7 +1518,7 @@ function renderSettings() {
     <div class="row"><button class="pill sec" data-act="exportFile">Save backup file</button><label class="pill sec" style="cursor:pointer">Load backup file<input type="file" accept=".json,application/json" id="importFile" hidden></label></div></div>
   <div class="glass"><div class="label">Home screen</div><p class="muted small">${isStandalone() ? 'Running as an installed app.' : 'Install it so it opens full screen and works offline.'}</p><button class="pill sec" data-act="install">How to add it to your home screen</button></div>
   <div class="glass"><div class="label">Android tablet</div><p class="muted small">There's also an Android app with the same games and Elo.</p><a class="pill sec" style="display:inline-block;text-decoration:none" href="../">Download page</a></div>
-  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261205-1e000a10) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
+  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261205-f7df3e34) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
 }
 ACT.pullWeb = async a => { a.disabled = true; a.textContent = 'Pulling…'; try { toast(await pullWebsite(), 5000); } catch (e) { toast('Could not reach the website. Try again with signal.'); } render(); };
 ACT.exportFile = async () => {
