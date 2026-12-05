@@ -233,6 +233,12 @@ function apply(s, e) {
   else if (k === 'seats') x = { ...s, active: Math.min(n - 1, Math.max(0, e.v)) };   // after a reseat: keep the same player's turn
   else if (k === 'decked') x = { ...s, seats: seat(st => ({ ...st, milled: e.v === 1 })) };
   else if (k === 'krark') x = e.x?.st ? { ...s, storm: s.storm + 1 } : s;   // a cast with Krark triggers; copies never add storm
+  // Combat damage to the monarch or the player with the initiative hands it to the attacker: a life loss tagged
+  // as combat from another player, or commander damage. Derived in the replay, so tagging a loss later still moves it.
+  const hit = (k === 'life' && e.d < 0 && e.ty === 'combat' && e.src >= 0 && e.src < n) ? e.src : (k === 'cmd' && e.d > 0) ? Math.floor(e.v / 2) : -1;
+  if (hit >= 0 && hit !== e.s && (x.monarch === e.s || x.initiative === e.s)) {
+    x = { ...x, monarch: x.monarch === e.s ? hit : x.monarch, initiative: x.initiative === e.s ? hit : x.initiative };
+  }
   return eliminations(x);
 }
 
@@ -347,15 +353,21 @@ function event(k, s = -1, d = 0, v = 0, extra = null) {
     const sum = last.d + d;
     events = sum === 0 ? g.events.slice(0, -1) : [...g.events.slice(0, -1), { ...last, t, d: sum }];
   } else events = [...g.events, { t, k, s, d, v, ...(extra || {}) }];
-  putGame({ ...g, events, updatedAt: t });
+  putGame({ ...g, events, updatedAt: t }); if (k === 'life' || k === 'cmd') noteHandoff(g, live());
   refreshPlay();
+}
+/** Says so when combat damage just moved the monarch or the initiative. */
+function noteHandoff(before, after) {
+  if (!before || !after) return; const a = replay(before), b = replay(after), nm = i => pname(after.seats[i]?.player);
+  const msg = [b.monarch !== a.monarch && b.monarch >= 0 && `${nm(b.monarch)} is the monarch 👑`, b.initiative !== a.initiative && b.initiative >= 0 && `${nm(b.initiative)} takes the initiative 🗝`].filter(Boolean);
+  if (msg.length) toast(msg.join(' · '));
 }
 /** Adds a source/type tag to an event already in the log (it doesn't change any totals, so it isn't an Undo step). */
 function tagEvent(idx, patch) {
   const g = live(); if (!g || !g.events[idx]) return;
   const events = g.events.slice(); const e = { ...events[idx], ...patch };
   for (const k of Object.keys(patch)) if (patch[k] == null) delete e[k];
-  events[idx] = e; putGame({ ...g, events, updatedAt: now() }); refreshPlay();
+  events[idx] = e; putGame({ ...g, events, updatedAt: now() }); noteHandoff(g, live()); refreshPlay();
 }
 /** Moves seats around mid-game. order[newSeat] = oldSeat. Every event is renumbered, so the replay stays the same game. */
 function reseat(g, order) {
@@ -962,7 +974,7 @@ function openTag(i, idx) { menuTab = 'dmg'; seatPick = -1; dmgEdit = idx; openMe
 function tagMany(list) {   // [[idx, patch], ...] in one save
   const g = live(); if (!g || !list.length) return;
   const events = g.events.slice(); for (const [i, p] of list) events[i] = { ...events[i], ...p };
-  putGame({ ...g, events, updatedAt: now() }); refreshPlay();
+  putGame({ ...g, events, updatedAt: now() }); noteHandoff(g, live()); refreshPlay();
 }
 
 /** Who lost how much life to whom, how, and when; from the event log, so it works for every saved game. */
@@ -1271,7 +1283,7 @@ function renderSettings() {
     <div class="row"><button class="pill sec" data-act="exportFile">Save backup file</button><label class="pill sec" style="cursor:pointer">Load backup file<input type="file" accept=".json,application/json" id="importFile" hidden></label></div></div>
   <div class="glass"><div class="label">Home screen</div><p class="muted small">${isStandalone() ? 'Running as an installed app.' : 'Install it so it opens full screen and works offline.'}</p><button class="pill sec" data-act="install">How to add it to your home screen</button></div>
   <div class="glass"><div class="label">Android tablet</div><p class="muted small">There's also an Android app with the same games and Elo.</p><a class="pill sec" style="display:inline-block;text-decoration:none" href="../">Download page</a></div>
-  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261205-1f790153) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
+  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261205-d9def70a) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
 }
 ACT.pullWeb = async a => { a.disabled = true; a.textContent = 'Pulling…'; try { toast(await pullWebsite(), 5000); } catch (e) { toast('Could not reach the website. Try again with signal.'); } render(); };
 ACT.exportFile = async () => {
