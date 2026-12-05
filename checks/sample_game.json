@@ -1,0 +1,263 @@
+{
+ "format": "stromotable-backup-1",
+ "note": "Simulated test game (sim_game.mjs). test:true keeps it out of Elo, stats and Tonight.",
+ "games": [
+  {
+   "format": "stromotable-game-1",
+   "id": "6dc02d2c-cdba-4aaf-938f-93fff112c1d5",
+   "device": "web-ce70c544",
+   "startedAt": 1796506097037,
+   "updatedAt": 1796506103470,
+   "endedAt": 1796506103470,
+   "startingLife": 40,
+   "seats": [
+    {
+     "player": "comstock",
+     "deck": null,
+     "place": 3,
+     "outTurn": 2,
+     "outHow": "conceded",
+     "finalLife": 39
+    },
+    {
+     "player": "alex-p",
+     "deck": null,
+     "place": 1,
+     "outTurn": null,
+     "outHow": null,
+     "finalLife": 32
+    },
+    {
+     "player": "anthony",
+     "deck": null,
+     "place": 4,
+     "outTurn": 2,
+     "outHow": "mill",
+     "finalLife": 37
+    },
+    {
+     "player": "alex",
+     "deck": null,
+     "place": 2,
+     "outTurn": 2,
+     "outHow": "conceded",
+     "finalLife": 43
+    }
+   ],
+   "events": [
+    {
+     "t": 1796506097898,
+     "k": "life",
+     "s": 1,
+     "d": -2,
+     "v": 0
+    },
+    {
+     "t": 1796506097975,
+     "k": "life",
+     "s": 2,
+     "d": 1,
+     "v": 0
+    },
+    {
+     "t": 1796506098956,
+     "k": "life",
+     "s": 1,
+     "d": -5,
+     "v": 0,
+     "src": 3,
+     "ty": "combat"
+    },
+    {
+     "t": 1796506099574,
+     "k": "monarch",
+     "s": -1,
+     "d": 0,
+     "v": 2
+    },
+    {
+     "t": 1796506100060,
+     "k": "life",
+     "s": 2,
+     "d": -3,
+     "v": 0,
+     "src": 3,
+     "ty": "combat"
+    },
+    {
+     "t": 1796506101123,
+     "k": "life",
+     "s": 1,
+     "d": -1,
+     "v": 0,
+     "src": 3,
+     "ty": "combat"
+    },
+    {
+     "t": 1796506101124,
+     "k": "life",
+     "s": 2,
+     "d": -1,
+     "v": 0,
+     "src": 3,
+     "ty": "combat"
+    },
+    {
+     "t": 1796506101125,
+     "k": "life",
+     "s": 0,
+     "d": -1,
+     "v": 0,
+     "src": 3,
+     "ty": "combat"
+    },
+    {
+     "t": 1796506101127,
+     "k": "life",
+     "s": 3,
+     "d": 3,
+     "v": 0
+    },
+    {
+     "t": 1796506101324,
+     "k": "turn",
+     "s": -1,
+     "d": 0,
+     "v": 0
+    },
+    {
+     "t": 1796506102305,
+     "k": "krark",
+     "s": 1,
+     "d": 2,
+     "v": 1,
+     "x": {
+      "f": [
+       1,
+       0,
+       1,
+       0
+      ],
+      "th": 0,
+      "st": 1
+     }
+    },
+    {
+     "t": 1796506102338,
+     "k": "krark",
+     "s": 1,
+     "d": 2,
+     "v": 1,
+     "x": {
+      "f": [
+       1,
+       1,
+       0,
+       0
+      ],
+      "th": 0,
+      "st": 1
+     }
+    },
+    {
+     "t": 1796506102372,
+     "k": "krark",
+     "s": 1,
+     "d": 0,
+     "v": 1,
+     "x": {
+      "f": [
+       0,
+       0,
+       0,
+       0
+      ],
+      "th": 0,
+      "st": 1
+     }
+    },
+    {
+     "t": 1796506102406,
+     "k": "krark",
+     "s": 1,
+     "d": 3,
+     "v": 1,
+     "x": {
+      "f": [
+       0,
+       1,
+       1,
+       1
+      ],
+      "th": 0,
+      "st": 1
+     }
+    },
+    {
+     "t": 1796506102440,
+     "k": "krark",
+     "s": 1,
+     "d": 1,
+     "v": 1,
+     "x": {
+      "f": [
+       0,
+       1,
+       0,
+       0
+      ],
+      "th": 0,
+      "st": 1
+     }
+    },
+    {
+     "t": 1796506102624,
+     "k": "tokens",
+     "s": 1,
+     "d": 6,
+     "v": 0,
+     "x": {
+      "base": 3,
+      "dbl": 1,
+      "tpl": 0,
+      "add": 0,
+      "type": "Creature"
+     }
+    },
+    {
+     "t": 1796506102755,
+     "k": "seats",
+     "s": -1,
+     "d": 0,
+     "v": 1
+    },
+    {
+     "t": 1796506102905,
+     "k": "decked",
+     "s": 2,
+     "d": 0,
+     "v": 1,
+     "src": 1
+    },
+    {
+     "t": 1796506102964,
+     "k": "concede",
+     "s": 0,
+     "d": 0,
+     "v": 1
+    },
+    {
+     "t": 1796506102972,
+     "k": "concede",
+     "s": 3,
+     "d": 0,
+     "v": 1
+    }
+   ],
+   "winMethod": "Mill",
+   "turns": 2,
+   "voided": false,
+   "test": true
+  }
+ ]
+}
