@@ -760,26 +760,131 @@ function panelHtml(g, i, flip) {
   </div>`;
 }
 
-/** Tap = one step right away; hold = repeat, 1 a step for the first second, then 5, then 10 (40 → 100+ in a couple of seconds). */
-function holdRepeat(el, step) {
+/** Tap = one step (on release); hold = repeat, 1 a step for the first second, then 5, then 10 (40 → 100+ in a couple of seconds).
+ *  Drag off the spot instead = a damage gesture from this player (see dragStart). */
+function holdRepeat(el, step, seat) {
   el.addEventListener('pointerdown', e => {
     if (e.button > 0) return;
     e.preventDefault(); try { el.setPointerCapture(e.pointerId); } catch { }
-    step(1); let n = 0, h;
-    const tick = () => { step(n < 8 ? 1 : n < 20 ? 5 : 10); n++; h = setTimeout(tick, n < 8 ? 120 : 160); };
+    const x0 = e.clientX, y0 = e.clientY; let n = 0, h, held = false, drag = null;
+    const tick = () => { if (!held) { held = true; step(1); } step(n < 8 ? 1 : n < 20 ? 5 : 10); n++; h = setTimeout(tick, n < 8 ? 120 : 160); };
     h = setTimeout(tick, 420);
-    const stop = () => { clearTimeout(h); el.removeEventListener('pointerup', stop); el.removeEventListener('pointercancel', stop); el.removeEventListener('lostpointercapture', stop); };
-    el.addEventListener('pointerup', stop); el.addEventListener('pointercancel', stop); el.addEventListener('lostpointercapture', stop);
+    const move = ev => {
+      if (held) return;
+      if (!drag && Math.hypot(ev.clientX - x0, ev.clientY - y0) > DRAG_PX) { clearTimeout(h); drag = dragStart(seat, x0, y0); }
+      if (drag) dragMove(drag, ev.clientX, ev.clientY);
+    };
+    const stop = ev => {
+      clearTimeout(h);
+      for (const t of ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture']) el.removeEventListener(t, t === 'pointermove' ? move : stop);
+      if (drag) dragEnd(drag, ev.type === 'pointerup'); else if (!held && ev.type === 'pointerup') step(1);
+    };
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', stop); el.addEventListener('pointercancel', stop); el.addEventListener('lostpointercapture', stop);
   });
   el.addEventListener('contextmenu', e => e.preventDefault());
+}
+
+// ------------------------------------------------------------------ drag to deal damage
+// Put a finger on the attacker and drag onto one player, across several, or all the way around (back to the attacker)
+// for everyone. Letting go opens the damage pad.
+const DRAG_PX = 22;
+function toLocal(x, y) { return renderPlay.rot ? [y, innerWidth - x] : [x, y]; }
+function panelAt(x, y) { const p = document.elementFromPoint(x, y)?.closest('.panel'); return p ? +p.id.slice(1) : -1; }
+function dragStart(src, x, y) {
+  const play = $('#play'); play.insertAdjacentHTML('beforeend', `<svg class="dragline"><polyline points=""/></svg>`);
+  $('#p' + src).classList.add('dragsrc');
+  const d = { src, pts: [toLocal(x, y)], targets: [], left: false, circle: false, line: play.querySelector('.dragline polyline') };
+  return d;
+}
+function dragMove(d, x, y) {
+  d.pts.push(toLocal(x, y)); d.line.setAttribute('points', d.pts.map(p => p.join(',')).join(' '));
+  const i = panelAt(x, y), s = replay(live());
+  if (i < 0) return;
+  if (i === d.src) { if (d.left && d.targets.length >= 2) { d.circle = true; $('#play').classList.add('circle'); } return; }
+  d.left = true;
+  if (!d.targets.includes(i) && !isOut(s.seats[i])) { d.targets.push(i); $('#p' + i).classList.add('dragtgt'); }
+}
+function dragEnd(d, ok) {
+  $('#play')?.querySelector('.dragline')?.remove(); $('#play')?.classList.remove('circle');
+  document.querySelectorAll('.dragsrc,.dragtgt').forEach(p => p.classList.remove('dragsrc', 'dragtgt'));
+  if (!ok || !d.targets.length) return;
+  const s = replay(live()), all = alive(s).filter(i => i !== d.src);
+  openDmgPad(d.src, d.circle ? all : d.targets);
+}
+let PAD = null;
+const PAD_TYPES = [['combat', 'Combat'], ['cmd', 'Commander'], ['burn', 'Noncombat'], ['drain', 'Life loss']];
+function openDmgPad(src, targets) { PAD = { src, targets, n: 1, ty: 'combat', gain: false, partner: 0 }; drawPad(); }
+function drawPad() {
+  const g = live(), names = g.seats.map(x => pname(x.player)), s = replay(g), P = PAD;
+  const others = alive(s).filter(i => i !== P.src), everyone = others.every(i => P.targets.includes(i));
+  const cmds = deck(g.seats[P.src].deck)?.commanders || [], tot = P.n * P.targets.length;
+  dialog(`<div class="pad" data-pad="1"><h2>${esc(names[P.src])} → ${everyone && others.length > 1 ? 'everyone' : P.targets.map(i => esc(names[i])).join(', ')}</h2>
+    <div class="row padnum"><button class="round" data-pad-act="n:-1">−</button><b>${P.n}</b><button class="round" data-pad-act="n:1">+</button>
+      <span class="grow"></span>${[1, 2, 3, 4, 5, 6, 7, 8, 10].map(v => `<button class="chip ${P.n === v ? 'on' : ''}" data-pad-act="set:${v}">${v}</button>`).join('')}</div>
+    <div class="row">${PAD_TYPES.map(([k, l]) => `<button class="chip ${P.ty === k ? 'on' : ''}" data-pad-act="ty:${k}">${l}</button>`).join('')}
+      ${P.ty === 'cmd' && cmds.length >= 2 ? cmds.slice(0, 2).map((c, k) => `<button class="chip ${P.partner === k ? 'on' : ''}" data-pad-act="partner:${k}">${esc(c)}</button>`).join('') : ''}</div>
+    <div class="row">${others.length > 1 ? `<button class="chip ${everyone ? 'on' : ''}" data-pad-act="all">Everyone else</button>` : ''}
+      <button class="chip ${P.gain ? 'on' : ''}" data-pad-act="gain">${esc(names[P.src])} gains ${tot} (lifelink / drain)</button></div>
+    <div class="row"><button class="pill sec" data-pad-act="cancel">Cancel</button><button class="pill grow" data-pad-act="go">−${P.n} to ${P.targets.length === 1 ? esc(names[P.targets[0]]) : P.targets.length + ' players'}</button></div></div>`);
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-pad-act]'); if (!b || !PAD) return;
+  const [k, v] = b.dataset.padAct.split(':'), P = PAD, g = live(); if (!g) return;
+  if (k === 'n') P.n = Math.max(1, Math.min(999, P.n + +v));
+  else if (k === 'set') P.n = +v;
+  else if (k === 'ty') P.ty = v;
+  else if (k === 'partner') P.partner = +v;
+  else if (k === 'gain') P.gain = !P.gain;
+  else if (k === 'all') { const s = replay(g), others = alive(s).filter(i => i !== P.src); P.targets = others.every(i => P.targets.includes(i)) ? P.targets.slice(0, 1) : others; }
+  else if (k === 'cancel') { PAD = null; closeDialog(); return; }
+  else if (k === 'go') {
+    PAD = null; closeDialog();
+    for (const t of P.targets) {
+      if (P.ty === 'cmd') event('cmd', t, P.n, P.src * 2 + P.partner);
+      else event('life', t, -P.n, 0, { src: P.src, ty: P.ty });
+    }
+    if (P.gain) event('life', P.src, P.n * P.targets.length);
+    return;
+  }
+  drawPad();
+});
+
+// ------------------------------------------------------------------ shake to restart
+// Three hard shakes within a second asks whether to start over with the same players and decks (never without asking).
+// iPhones need a one-time permission tap, from the Table tab.
+const shakeOn = () => S.meta.shake ?? !(typeof DeviceMotionEvent !== 'undefined' && DeviceMotionEvent.requestPermission);
+let shakeHits = [];
+addEventListener('devicemotion', e => {
+  if (!shakeOn() || S.screen !== 'play' || !live() || $('.dialog')) return;
+  const a = e.accelerationIncludingGravity || e.acceleration; if (!a || a.x == null) return;
+  const m = Math.hypot(a.x, a.y, a.z), t = now();
+  if (m < 28) return;
+  shakeHits = shakeHits.filter(x => t - x < 1000); if (shakeHits.length && t - shakeHits[shakeHits.length - 1] < 120) return;
+  shakeHits.push(t);
+  if (shakeHits.length >= 3) { shakeHits = []; askRestart(); }
+});
+function askRestart() {
+  const g = live(); if (!g) return;
+  dialog(`<h2>Start over?</h2><p class="muted">Restart with the same players, seats and decks at ${g.startingLife} life. This game is kept in the history as abandoned and doesn't count for Elo.</p>
+    <div class="row"><button class="pill sec" data-act="closeDialog">Keep playing</button><button class="pill" data-act="restartGame">Restart</button></div>`);
+}
+ACT.restartGame = () => {
+  const g = live(); if (!g) return; closeDialog();
+  abandonQuiet(g); S.setupSeats = g.seats.map(x => ({ p: x.player, d: x.deck })); S.setupLife = g.startingLife; overPrompt = true; startGame();
+};
+async function toggleShake() {
+  if (!shakeOn() && typeof DeviceMotionEvent !== 'undefined' && DeviceMotionEvent.requestPermission) {
+    try { if (await DeviceMotionEvent.requestPermission() !== 'granted') { toast('Motion access was declined, so shaking can\'t be detected.'); return; } } catch { toast('Motion access is not available.'); return; }
+  }
+  S.meta.shake = !shakeOn(); saveMeta();
 }
 
 function bindPanel(i) {
   const el = $('#p' + i); panelState[i] = { bubble: 0, bubbleH: null, mana: false };
   const life = d => { event('life', i, d); const ps = panelState[i]; ps.bubble += d; clearTimeout(ps.bubbleH); ps.bubbleH = setTimeout(() => { ps.bubble = 0; refreshPlay(); }, 1600);
     clearTimeout(ps.tagH); ps.tagH = setTimeout(refreshPlay, TAG_MS + 100); refreshPlay(); };
-  holdRepeat(el.querySelector('.minus'), k => life(-k));
-  holdRepeat(el.querySelector('.plus'), k => life(k));
+  holdRepeat(el.querySelector('.minus'), k => life(-k), i);
+  holdRepeat(el.querySelector('.plus'), k => life(k), i);
   el.querySelector('.life').addEventListener('click', () => openKeypad(i, life));
   el.querySelector('[data-mana]').addEventListener('click', () => { panelState[i].mana = !panelState[i].mana; refreshPlay(); });
   el.querySelector('[data-more]').addEventListener('click', () => openCounters(i));
@@ -1140,7 +1245,9 @@ const MENU_VIEWS = {
     <div class="label">Day / night</div><div class="row">${[['☀ Day', 1], ['☾ Night', 2], ['Off', 0]].map(([l, v]) => `<button class="chip ${s.dayNight === v ? 'on' : ''}" data-m="dn:${v}">${l}</button>`).join('')}</div>
     <div class="label">Dice</div><div class="row"><button class="pill sec small" data-m="d20">d20</button><button class="pill sec small" data-m="d6">d6</button><button class="pill sec small" data-m="coin">Coin</button><button class="pill sec small" data-m="first">Random first player</button></div>
     <div class="label">Screen</div><div class="row"><button class="chip ${orientPref() === 'landscape' ? 'on' : ''}" data-m="orient:landscape">Always landscape</button><button class="chip ${orientPref() === 'auto' ? 'on' : ''}" data-m="orient:auto">Follow the phone</button>
-      <button class="chip ${S.meta.faceAcross ? 'on' : ''}" data-m="flip">Top row faces across</button></div>`;
+      <button class="chip ${S.meta.faceAcross ? 'on' : ''}" data-m="flip">Top row faces across</button></div>
+    <div class="label">Gestures</div><div class="muted small">Drag from a player onto others to deal damage; drag all the way around and back for everyone. Shake the phone hard to restart.</div>
+    <div class="row"><button class="chip ${shakeOn() ? 'on' : ''}" data-m="shake">Shake to restart</button></div>`;
   },
   seats(g, s, names) {
     return `<div class="muted small">Turns go clockwise in seat order. Tap two players to swap seats.${seatPick >= 0 ? ` <b style="color:var(--cyan)">Now tap where ${esc(names[seatPick])} should sit.</b>` : ''}</div>
@@ -1150,7 +1257,8 @@ const MENU_VIEWS = {
   log(g, s, names) { return `<div class="log full">${g.events.map(e => `<div><span class="muted">${clock(e.t)}</span> ${esc(describe(e, names))}</div>`).join('') || '<div>Nothing yet.</div>'}</div>`; },
   game(g, s, names, msg) {
     return msg === 'confirm' ? `<b>Leave this game without a result?</b><p class="muted small">It's kept in the history as abandoned and doesn't count for Elo.</p><div class="row"><button class="pill sec" data-m="tab:game">No</button><button class="pill" data-m="abandon">Abandon game</button></div>`
-      : `<div class="bigrow"><button class="pill big" data-m="end">End game & record</button><button class="pill sec big" data-m="home">Home<small>game stays saved</small></button></div><button class="pill sec small" data-m="quit">Abandon game…</button>`;
+      : `<div class="bigrow"><button class="pill big" data-m="end">End game & record</button><button class="pill sec big" data-m="home">Home<small>game stays saved</small></button></div>
+        <div class="row"><button class="pill sec small" data-m="restart">Restart, same players…</button><button class="pill sec small" data-m="quit">Abandon game…</button></div>`;
   },
 };
 function openMenu(tab = menuTab, msg = '') {
@@ -1183,6 +1291,7 @@ document.addEventListener('click', e => {
     case 'storm-': event('storm', -1, -1); return openMenu();
     case 'storm+': event('storm', -1, 1); return openMenu();
     case 'flip': S.meta.faceAcross = !S.meta.faceAcross; saveMeta(); renderPlay(); return openMenu();
+    case 'shake': toggleShake().then(() => openMenu()); return;
     case 'orient': S.meta.orient = x; saveMeta(); renderPlay(); return openMenu();
     case 'kr': {
       const i = Math.min(KR.seat, n - 1), c = krCfg(g.seats[i].player);
@@ -1222,6 +1331,7 @@ document.addEventListener('click', e => {
     case 'seatrot': putGame(reseat(g, [...Array(n).keys()].map(i => (i + n - 1) % n))); renderPlay(); return openMenu();
     case 'end': closeDialog(); return go('end');
     case 'home': closeDialog(); return go('home');
+    case 'restart': return askRestart();
     case 'quit': return openMenu('game', 'confirm');
     case 'abandon': closeDialog(); return abandon();
   }
@@ -1333,7 +1443,7 @@ function renderSettings() {
     <div class="row"><button class="pill sec" data-act="exportFile">Save backup file</button><label class="pill sec" style="cursor:pointer">Load backup file<input type="file" accept=".json,application/json" id="importFile" hidden></label></div></div>
   <div class="glass"><div class="label">Home screen</div><p class="muted small">${isStandalone() ? 'Running as an installed app.' : 'Install it so it opens full screen and works offline.'}</p><button class="pill sec" data-act="install">How to add it to your home screen</button></div>
   <div class="glass"><div class="label">Android tablet</div><p class="muted small">There's also an Android app with the same games and Elo.</p><a class="pill sec" style="display:inline-block;text-decoration:none" href="../">Download page</a></div>
-  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261205-c907f186) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
+  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261205-318b15e8) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
 }
 ACT.pullWeb = async a => { a.disabled = true; a.textContent = 'Pulling…'; try { toast(await pullWebsite(), 5000); } catch (e) { toast('Could not reach the website. Try again with signal.'); } render(); };
 ACT.exportFile = async () => {
