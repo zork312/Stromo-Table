@@ -302,3 +302,5 @@ html.rot #toast { left: 50%; top: 50%; bottom: auto; transform: translate(-50%, 
 .tkbig { font-size: 46px; font-weight: 900; line-height: 1; color: var(--gold); text-shadow: 0 4px 20px #000; }
 @media (max-height: 430px) { .krgrid .stepper button { width: 36px; height: 36px; } .krgrid .stepper .v { min-width: 30px; } }
 @media (max-height: 430px) { .rail { gap: 0; padding: 4px; } .rail button { padding: 2px; font-size: 9.5px; } .rail button span { font-size: 15px; } }
+.stepper input.vin { width: 54px; background: var(--deep); border: 1px solid var(--line); border-radius: 10px; color: var(--text); font: inherit; font-size: 20px; font-weight: 800; text-align: center; padding: 4px 2px; -moz-appearance: textfield; }
+.stepper input.vin::-webkit-outer-spin-button, .stepper input.vin::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }

@@ -1027,6 +1027,13 @@ const KR = { gid: null, seat: 0, last: null };
 const pct = p => Math.round(p * 100) + '%';
 function krCfg(pid) { S.meta.krark = S.meta.krark || {}; return S.meta.krark[pid] || (S.meta.krark[pid] = { trig: 1, thumbs: 0, storm: true }); }
 // Veyran and Roaming Throne make each Krark trigger happen one extra time each: Krarks × (1 + extra-trigger effects).
+const KR_MAX = { trig: 999, extra: 99 };   // tap the number to type it
+document.addEventListener('change', e => {
+  const k = e.target.dataset?.kin; if (!k) return; const g = live(); if (!g) return;
+  const c = krCfg(g.seats[Math.min(KR.seat, g.seats.length - 1)].player), v = Math.round(+e.target.value || 0);
+  if (k === 'trig') c.trig = Math.max(1, Math.min(KR_MAX.trig, v)); else c.extra = Math.max(0, Math.min(KR_MAX.extra, v));
+  saveMeta(); openMenu();
+});
 const krTriggers = c => c.trig * (1 + (c.extra || 0));
 function krCast(g, i, single) {
   const c = krCfg(g.seats[i].player), n = single ? 1 : krTriggers(c), per = Math.pow(2, c.thumbs);
@@ -1047,7 +1054,7 @@ function krStats(g, i) {
   return r;
 }
 function krResultHtml(L) {
-  const coins = L.groups.map(gr => `<span class="cgroup ${gr.some(Boolean) ? 'w' : 'l'}">${gr.map(c => `<i class="coin ${c ? 'h' : 't'}">${c ? 'H' : 'T'}</i>`).join('')}</span>`).join('');
+  const coins = L.groups.length * L.groups[0].length > 48 ? `<span class="small">${L.groups.length} flips: <b style="color:var(--gold)">${L.wins} won</b> · ${L.losses} lost</span>` : L.groups.map(gr => `<span class="cgroup ${gr.some(Boolean) ? 'w' : 'l'}">${gr.map(c => `<i class="coin ${c ? 'h' : 't'}">${c ? 'H' : 'T'}</i>`).join('')}</span>`).join('');
   const text = L.single ? (L.wins ? 'Won the flip' : 'Lost the flip')
     : `${L.wins} cop${L.wins === 1 ? 'y' : 'ies'} · ${L.losses ? 'spell goes back to hand' : 'spell stays on the stack'}`;
   return `<div class="krres"><div class="coins">${coins}</div><b class="${L.wins ? 'good' : 'bad'}">${text}</b></div>`;
@@ -1089,8 +1096,8 @@ const MENU_VIEWS = {
     const i = Math.min(KR.seat, names.length - 1), c = krCfg(g.seats[i].player), p = 1 - Math.pow(.5, Math.pow(2, c.thumbs)), N = krTriggers(c), stay = Math.pow(p, N), st = krStats(g, i);
     const L = KR.last && KR.last.seat === i ? KR.last : null;
     return `${chipRow(names, j => j === i, j => `kr:seat:${j}`)}
-    <div class="krgrid"><div class="stepper"><span class="l">Krarks<small>Krark, Sakashima and other copies</small></span><button data-m="kr:trig:-1">−</button><span class="v">${c.trig}</span><button data-m="kr:trig:1">+</button></div>
-      <div class="stepper"><span class="l">Extra triggers<small>Veyran, Roaming Throne: +1 each</small></span><button data-m="kr:extra:-1">−</button><span class="v">${c.extra || 0}</span><button data-m="kr:extra:1">+</button></div>
+    <div class="krgrid"><div class="stepper"><span class="l">Krarks<small>Krark, Sakashima and other copies</small></span><button data-m="kr:trig:-1">−</button><input class="v vin" type="number" inputmode="numeric" min="1" max="999" data-kin="trig" value="${c.trig}"><button data-m="kr:trig:1">+</button></div>
+      <div class="stepper"><span class="l">Extra triggers<small>Veyran, Roaming Throne: +1 each</small></span><button data-m="kr:extra:-1">−</button><input class="v vin" type="number" inputmode="numeric" min="0" max="99" data-kin="extra" value="${c.extra || 0}"><button data-m="kr:extra:1">+</button></div>
       <div class="stepper"><span class="l">Krark's Thumbs<small>flip 2, keep the better one</small></span><button data-m="kr:thumbs:-1">−</button><span class="v">${c.thumbs}</span><button data-m="kr:thumbs:1">+</button></div></div>
     <div class="row"><button class="pill big grow" data-m="kr:cast">Cast instant / sorcery<small>${N} flip${N === 1 ? '' : 's'}${c.thumbs ? ` × ${Math.pow(2, c.thumbs)} coins` : ''}</small></button><button class="pill sec" data-m="kr:flip">Single flip</button></div>
     ${L ? krResultHtml(L) : ''}
@@ -1180,8 +1187,8 @@ document.addEventListener('click', e => {
     case 'kr': {
       const i = Math.min(KR.seat, n - 1), c = krCfg(g.seats[i].player);
       if (x === 'seat') KR.seat = +y;
-      else if (x === 'trig') c.trig = Math.max(1, Math.min(8, c.trig + +y));
-      else if (x === 'extra') c.extra = Math.max(0, Math.min(6, (c.extra || 0) + +y));
+      else if (x === 'trig') c.trig = Math.max(1, Math.min(KR_MAX.trig, c.trig + +y));
+      else if (x === 'extra') c.extra = Math.max(0, Math.min(KR_MAX.extra, (c.extra || 0) + +y));
       else if (x === 'thumbs') c.thumbs = Math.max(0, Math.min(3, c.thumbs + +y));
       else if (x === 'storm') c.storm = !c.storm;
       else if (x === 'cast') krCast(g, i, false);
@@ -1326,7 +1333,7 @@ function renderSettings() {
     <div class="row"><button class="pill sec" data-act="exportFile">Save backup file</button><label class="pill sec" style="cursor:pointer">Load backup file<input type="file" accept=".json,application/json" id="importFile" hidden></label></div></div>
   <div class="glass"><div class="label">Home screen</div><p class="muted small">${isStandalone() ? 'Running as an installed app.' : 'Install it so it opens full screen and works offline.'}</p><button class="pill sec" data-act="install">How to add it to your home screen</button></div>
   <div class="glass"><div class="label">Android tablet</div><p class="muted small">There's also an Android app with the same games and Elo.</p><a class="pill sec" style="display:inline-block;text-decoration:none" href="../">Download page</a></div>
-  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261205-9582027c) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
+  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261205-c907f186) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
 }
 ACT.pullWeb = async a => { a.disabled = true; a.textContent = 'Pulling…'; try { toast(await pullWebsite(), 5000); } catch (e) { toast('Could not reach the website. Try again with signal.'); } render(); };
 ACT.exportFile = async () => {
