@@ -314,3 +314,9 @@ html.rot #toast { left: 50%; top: 50%; bottom: auto; transform: translate(-50%, 
 .pad { display: flex; flex-direction: column; gap: 10px; }
 .padnum b { font-size: 40px; font-weight: 900; min-width: 64px; text-align: center; color: var(--bad); }
 @media (max-height: 430px) { .pad { gap: 7px; } .padnum b { font-size: 32px; } .pad h2 { font-size: 18px; } }
+.swipehint { position: absolute; z-index: 7; left: 50%; top: 50%; translate: -50% -50%; pointer-events: none; font-weight: 900; font-size: clamp(28px, 22cqh, 80px); padding: 0 18px; border-radius: 22px; text-shadow: 0 4px 20px #000; }
+.swipehint.up { color: var(--good); background: rgba(19,15,37,.75); } .swipehint.down { color: var(--bad); background: rgba(19,15,37,.75); }
+.swipehint:empty { display: none; }
+.gest { display: grid; grid-template-columns: minmax(120px, 34%) 1fr; gap: 10px; font-size: 14px; padding: 5px 0; border-bottom: 1px solid rgba(75,58,112,.45); }
+.gest b { color: var(--cyan); } .gest span { color: var(--muted); }
+@media (max-height: 430px) { .rail button span { font-size: 14px; } .rail button { font-size: 9px; padding: 1px 2px; } }
