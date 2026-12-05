@@ -727,10 +727,28 @@ function renderPlay() {
   $('#app').innerHTML = html;
   panelState = [];
   g.seats.forEach((_, i) => bindPanel(i));
-  $('#center').onclick = () => openMenu('turn');
+  bindCenter($('#center'));
   requestWakeLock();
   clearInterval(timerH); timerH = setInterval(() => { const t = $('.panel.active .timer'); const st = live() && replay(live()); if (t && st) t.textContent = mmss(now() - st.turnStartedAt); }, 1000);
   refreshPlay();
+}
+// Centre button: tap = table menu, double-tap = next turn, hold = undo the last change (says what it undid).
+function bindCenter(c) {
+  let h = null, held = false, tapT = 0, single = null;
+  c.addEventListener('pointerdown', e => { e.preventDefault(); held = false; clearTimeout(h); h = setTimeout(() => {
+    held = true; const g = live(), last = g?.events.at(-1);
+    if (!last) { toast('Nothing to undo.'); return; }
+    const txt = describe(last, g.seats.map(x => pname(x.player))); undo(); toast('Undid: ' + txt); navigator.vibrate?.(30);
+  }, 550); });
+  const cancel = () => clearTimeout(h);
+  c.addEventListener('pointerleave', cancel); c.addEventListener('pointercancel', cancel);
+  c.addEventListener('pointerup', () => {
+    clearTimeout(h); if (held) return;
+    const t = now();
+    if (t - tapT < 300) { clearTimeout(single); tapT = 0; event('turn'); const s = replay(live()); toast(`Next turn: ${pname(live().seats[s.active].player)}`, 1500); return; }
+    tapT = t; single = setTimeout(() => openMenu('turn'), 300);
+  });
+  c.addEventListener('contextmenu', e => e.preventDefault());
 }
 const mmss = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${pad2(s % 60)}`; };
 
@@ -752,7 +770,7 @@ function panelHtml(g, i, flip) {
       <circle cx="2" cy="22" r="3.7" fill="#FFF6D0"/><circle cx="35" cy="6" r="3.7" fill="#FFF6D0"/><circle cx="65" cy="6" r="3.7" fill="#FFF6D0"/><circle cx="98" cy="22" r="3.7" fill="#FFF6D0"/></svg>
     <div class="frame"></div>
     <div class="halves"><div class="minus" data-h="-1"></div><div class="plus" data-h="1"></div></div>
-    <div class="lifebox"><div class="life" data-life="${i}">40</div><div class="bubble"></div><button class="tagbtn" data-tag="${i}" hidden>Who? 🏷</button></div>
+    <div class="swipehint"></div><div class="lifebox"><div class="life" data-life="${i}">40</div><div class="bubble"></div><button class="tagbtn" data-tag="${i}" hidden>Who? 🏷</button></div>
     <div class="who">${p?.art ? '' : portraitHtml(seat.player, 38)}<div class="names"><b>${esc(pname(seat.player))}</b>${d ? `<span>${esc(d.title)}</span>` : ''}</div>
       <button class="mini" data-mana="${i}">Mana</button><button class="mini" data-more="${i}" aria-label="Counters">•••</button></div>
     <div class="chips"><div class="c"></div><div class="turnrow" hidden><span class="timer"></span><button class="pill small" data-endturn>End turn ▸</button></div></div>
@@ -784,30 +802,43 @@ function holdRepeat(el, step, seat) {
   el.addEventListener('contextmenu', e => e.preventDefault());
 }
 
-// ------------------------------------------------------------------ drag to deal damage
-// Put a finger on the attacker and drag onto one player, across several, or all the way around (back to the attacker)
-// for everyone. Letting go opens the damage pad.
-const DRAG_PX = 22;
+// ------------------------------------------------------------------ drags: pull for ±10, or drag onto others for damage
+// One rule keeps them apart: what counts is where the finger is when it lets go and whether it ever entered another
+// player's panel. Stay inside your own panel and pull up or down: life ±10 per step (the number shows before you let go).
+// Enter another panel: it becomes a damage drag (line + red targets), and the ±10 is dropped. Sideways or short moves
+// inside your own panel do nothing. Hold still: the usual hold-to-repeat, and no drag can start after that.
+const DRAG_PX = 22, PULL_MIN = 34, PULL_STEP = 55;
 function toLocal(x, y) { return renderPlay.rot ? [y, innerWidth - x] : [x, y]; }
 function panelAt(x, y) { const p = document.elementFromPoint(x, y)?.closest('.panel'); return p ? +p.id.slice(1) : -1; }
 function dragStart(src, x, y) {
   const play = $('#play'); play.insertAdjacentHTML('beforeend', `<svg class="dragline"><polyline points=""/></svg>`);
-  $('#p' + src).classList.add('dragsrc');
-  const d = { src, pts: [toLocal(x, y)], targets: [], left: false, circle: false, line: play.querySelector('.dragline polyline') };
-  return d;
+  return { src, pts: [toLocal(x, y)], targets: [], left: false, circle: false, pull: 0, flip: $('#p' + src).classList.contains('flip'), line: play.querySelector('.dragline polyline') };
+}
+function pullHint(d, show) {
+  const h = $('#p' + d.src + ' .swipehint'); if (!h) return;
+  h.textContent = show && d.pull ? `${d.pull > 0 ? '▲ +' : '▼ −'}${Math.abs(d.pull)}` : ''; h.className = 'swipehint' + (show && d.pull ? (d.pull > 0 ? ' up' : ' down') : '');
 }
 function dragMove(d, x, y) {
-  d.pts.push(toLocal(x, y)); d.line.setAttribute('points', d.pts.map(p => p.join(',')).join(' '));
-  const i = panelAt(x, y), s = replay(live());
+  const lp = toLocal(x, y); d.pts.push(lp);
+  const i = panelAt(x, y);
+  if (!d.left && i >= 0 && i !== d.src) { d.left = true; d.pull = 0; pullHint(d, false); $('#p' + d.src).classList.add('dragsrc'); }
+  if (!d.left) {
+    let dy = d.pts[0][1] - lp[1], dx = lp[0] - d.pts[0][0]; if (d.flip) dy = -dy;
+    d.pull = Math.abs(dy) >= PULL_MIN && Math.abs(dy) > 1.5 * Math.abs(dx) ? Math.sign(dy) * 10 * (1 + Math.floor((Math.abs(dy) - PULL_MIN) / PULL_STEP)) : 0;
+    pullHint(d, true); return;
+  }
+  d.line.setAttribute('points', d.pts.map(p => p.join(',')).join(' '));
+  const s = replay(live());
   if (i < 0) return;
-  if (i === d.src) { if (d.left && d.targets.length >= 2) { d.circle = true; $('#play').classList.add('circle'); } return; }
-  d.left = true;
+  if (i === d.src) { if (d.targets.length >= 2) { d.circle = true; $('#play').classList.add('circle'); } return; }
   if (!d.targets.includes(i) && !isOut(s.seats[i])) { d.targets.push(i); $('#p' + i).classList.add('dragtgt'); }
 }
 function dragEnd(d, ok) {
-  $('#play')?.querySelector('.dragline')?.remove(); $('#play')?.classList.remove('circle');
+  $('#play')?.querySelector('.dragline')?.remove(); $('#play')?.classList.remove('circle'); pullHint(d, false);
   document.querySelectorAll('.dragsrc,.dragtgt').forEach(p => p.classList.remove('dragsrc', 'dragtgt'));
-  if (!ok || !d.targets.length) return;
+  if (!ok) return;
+  if (!d.left) { if (d.pull) panelState[d.src]?.life?.(d.pull); return; }
+  if (!d.targets.length) return;
   const s = replay(live()), all = alive(s).filter(i => i !== d.src);
   openDmgPad(d.src, d.circle ? all : d.targets);
 }
@@ -879,10 +910,11 @@ async function toggleShake() {
   S.meta.shake = !shakeOn(); saveMeta();
 }
 
+const panelStateLife = (i, f) => (panelState[i].life = f);
 function bindPanel(i) {
   const el = $('#p' + i); panelState[i] = { bubble: 0, bubbleH: null, mana: false };
-  const life = d => { event('life', i, d); const ps = panelState[i]; ps.bubble += d; clearTimeout(ps.bubbleH); ps.bubbleH = setTimeout(() => { ps.bubble = 0; refreshPlay(); }, 1600);
-    clearTimeout(ps.tagH); ps.tagH = setTimeout(refreshPlay, TAG_MS + 100); refreshPlay(); };
+  const life = panelStateLife(i, d => { event('life', i, d); const ps = panelState[i]; ps.bubble += d; clearTimeout(ps.bubbleH); ps.bubbleH = setTimeout(() => { ps.bubble = 0; refreshPlay(); }, 1600);
+    clearTimeout(ps.tagH); ps.tagH = setTimeout(refreshPlay, TAG_MS + 100); refreshPlay(); });
   holdRepeat(el.querySelector('.minus'), k => life(-k), i);
   holdRepeat(el.querySelector('.plus'), k => life(k), i);
   el.querySelector('.life').addEventListener('click', () => openKeypad(i, life));
@@ -1182,7 +1214,7 @@ function seatMapHtml(names, pick, attr) {
 }
 
 // ------------------------------------------------------------------ table menu (centre button): tabs down the side
-const MENU_TABS = [['turn', '⏭', 'Turn'], ['coins', '🪙', 'Krark'], ['tokens', '✖️', 'Tokens'], ['dmg', '💥', 'Damage'], ['table', '👑', 'Table'], ['seats', '🔄', 'Seats'], ['log', '📜', 'Log'], ['game', '⚑', 'Game']];
+const MENU_TABS = [['turn', '⏭', 'Turn'], ['coins', '🪙', 'Krark'], ['tokens', '✖️', 'Tokens'], ['dmg', '💥', 'Damage'], ['table', '👑', 'Table'], ['seats', '🔄', 'Seats'], ['log', '📜', 'Log'], ['game', '⚑', 'Game'], ['help', '❔', 'Gestures']];
 let menuTab = 'turn', dmgEdit = -1, seatPick = -1;
 const chipRow = (names, isOn, act, extra = '') => `<div class="row">${names.map((n, j) => `<button class="chip ${isOn(j) ? 'on' : ''}" data-m="${act(j)}">${esc(n)}</button>`).join('')}${extra}</div>`;
 const MENU_VIEWS = {
@@ -1246,13 +1278,33 @@ const MENU_VIEWS = {
     <div class="label">Dice</div><div class="row"><button class="pill sec small" data-m="d20">d20</button><button class="pill sec small" data-m="d6">d6</button><button class="pill sec small" data-m="coin">Coin</button><button class="pill sec small" data-m="first">Random first player</button></div>
     <div class="label">Screen</div><div class="row"><button class="chip ${orientPref() === 'landscape' ? 'on' : ''}" data-m="orient:landscape">Always landscape</button><button class="chip ${orientPref() === 'auto' ? 'on' : ''}" data-m="orient:auto">Follow the phone</button>
       <button class="chip ${S.meta.faceAcross ? 'on' : ''}" data-m="flip">Top row faces across</button></div>
-    <div class="label">Gestures</div><div class="muted small">Drag from a player onto others to deal damage; drag all the way around and back for everyone. Shake the phone hard to restart.</div>
+    <div class="label">Gestures</div><div class="muted small">Pull up or down inside a panel for ±10 (further = more). Drag from a player onto others to deal damage; around and back to them hits everyone. Shake the phone hard to restart.</div>
     <div class="row"><button class="chip ${shakeOn() ? 'on' : ''}" data-m="shake">Shake to restart</button></div>`;
   },
   seats(g, s, names) {
     return `<div class="muted small">Turns go clockwise in seat order. Tap two players to swap seats.${seatPick >= 0 ? ` <b style="color:var(--cyan)">Now tap where ${esc(names[seatPick])} should sit.</b>` : ''}</div>
     ${seatMapHtml(names, seatPick, i => `data-m="seat:${i}"`)}
     <div class="row"><button class="pill sec small" data-m="seatrot">↻ Everyone moves one seat</button><span class="muted small">Life, counters and the log move with each player.</span></div>`;
+  },
+  help() {
+    const row = (g, what) => `<div class="gest"><b>${g}</b><span>${what}</span></div>`;
+    return `<div class="label">Life (on a player's panel)</div>
+    ${row('Tap left / right half', '−1 / +1 when you lift your finger')}
+    ${row('Hold still', 'keeps going: 1s, then 5s, then 10s')}
+    ${row('Pull up / down', '±10, more the further you pull. The number shows before you let go; sideways or short moves do nothing')}
+    ${row('Tap the big number', 'keypad: add, subtract or set exact life')}
+    <div class="label">Damage</div>
+    ${row('Drag onto another player', 'damage pad: amount, type, lifelink. Once your finger enters another panel it is a damage drag, never a ±10 pull')}
+    ${row('Drag across several', 'hits each player you cross')}
+    ${row('Drag around and back', 'back onto the attacker after 2+ players: hits everyone (gold borders)')}
+    ${row('"Who?" after a loss', 'tag who did it and how')}
+    <div class="label">Centre button</div>
+    ${row('Tap', 'this menu')}
+    ${row('Double-tap', 'next turn')}
+    ${row('Hold', 'undo the last change (it tells you what it undid)')}
+    <div class="label">Phone</div>
+    ${row('Shake hard 3 times', 'asks to restart with the same players (turn on under Table on iPhone)')}
+    <div class="muted small">Nothing happens if a gesture isn't clear: a drag that ends back where it started with no clear pull changes nothing.</div>`;
   },
   log(g, s, names) { return `<div class="log full">${g.events.map(e => `<div><span class="muted">${clock(e.t)}</span> ${esc(describe(e, names))}</div>`).join('') || '<div>Nothing yet.</div>'}</div>`; },
   game(g, s, names, msg) {
@@ -1443,7 +1495,7 @@ function renderSettings() {
     <div class="row"><button class="pill sec" data-act="exportFile">Save backup file</button><label class="pill sec" style="cursor:pointer">Load backup file<input type="file" accept=".json,application/json" id="importFile" hidden></label></div></div>
   <div class="glass"><div class="label">Home screen</div><p class="muted small">${isStandalone() ? 'Running as an installed app.' : 'Install it so it opens full screen and works offline.'}</p><button class="pill sec" data-act="install">How to add it to your home screen</button></div>
   <div class="glass"><div class="label">Android tablet</div><p class="muted small">There's also an Android app with the same games and Elo.</p><a class="pill sec" style="display:inline-block;text-decoration:none" href="../">Download page</a></div>
-  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261205-318b15e8) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
+  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261205-11c384ec) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
 }
 ACT.pullWeb = async a => { a.disabled = true; a.textContent = 'Pulling…'; try { toast(await pullWebsite(), 5000); } catch (e) { toast('Could not reach the website. Try again with signal.'); } render(); };
 ACT.exportFile = async () => {
