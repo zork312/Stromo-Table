@@ -8,7 +8,10 @@
 // ------------------------------------------------------------------ constants
 const MANA = 'WUBRGC';
 const COUNTERS = [['tax', 'Commander tax', 'Tax'], ['energy', 'Energy', 'En'], ['exp', 'Experience', 'Exp'],
-  ['rad', 'Rad', 'Rad'], ['ticket', 'Tickets', 'Tix'], ['acorn', 'Acorns', 'Ac']];
+  ['rad', 'Rad', 'Rad'], ['ticket', 'Tickets', 'Tix'], ['acorn', 'Acorns', 'Ac'], ['mill', 'Cards milled', 'Milled']];
+// What kind of life loss it was (tagged on a life event as e.ty; e.src is the seat that caused it, -2 = nobody / themselves).
+const DMG_TYPES = [['combat', 'Combat'], ['burn', 'Noncombat damage'], ['drain', 'Life loss / drain'], ['paid', 'Paid life (self)']];
+const dmgLabel = k => k === 'cmd' ? 'Commander' : (DMG_TYPES.find(x => x[0] === k) || [0, 'Untagged'])[1];
 const WIN_METHODS = ['Combat', 'Commander damage', 'Poison', 'Combo / alt win', 'Mill', 'Concede', 'Draw'];
 const SITE_DECKS = '/forge/rankings/decks.json';
 const DATA = 'data/';
@@ -201,8 +204,8 @@ async function autoPull() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') autoPull(); });
 
 // ------------------------------------------------------------------ game engine (port of GameState.kt)
-const seatInit = life => ({ life, poison: 0, counters: {}, cmd: {}, mana: [0, 0, 0, 0, 0, 0], blessing: false, conceded: false, outOrder: null, outTurn: null, outHow: null });
-const deadHow = st => st.conceded ? 'conceded' : Object.values(st.cmd).some(v => v >= 21) ? 'commander' : st.poison >= 10 ? 'poison' : st.life <= 0 ? 'life' : null;
+const seatInit = life => ({ life, poison: 0, counters: {}, cmd: {}, mana: [0, 0, 0, 0, 0, 0], blessing: false, conceded: false, milled: false, outOrder: null, outTurn: null, outHow: null });
+const deadHow = st => st.conceded ? 'conceded' : st.milled ? 'mill' : Object.values(st.cmd).some(v => v >= 21) ? 'commander' : st.poison >= 10 ? 'poison' : st.life <= 0 ? 'life' : null;
 const isOut = st => st.outOrder != null;
 
 function initial(n, life, startedAt) { return { seats: Array.from({ length: n }, () => seatInit(life)), turn: 1, active: 0, monarch: -1, initiative: -1, dayNight: 0, storm: 0, turnStartedAt: startedAt, outCount: 0 }; }
@@ -227,6 +230,9 @@ function apply(s, e) {
   else if (k === 'daynight') x = { ...s, dayNight: e.v };
   else if (k === 'storm') x = { ...s, storm: Math.max(0, s.storm + e.d) };
   else if (k === 'concede') x = { ...s, seats: seat(st => ({ ...st, conceded: e.v === 1 })) };
+  else if (k === 'seats') x = { ...s, active: Math.min(n - 1, Math.max(0, e.v)) };   // after a reseat: keep the same player's turn
+  else if (k === 'decked') x = { ...s, seats: seat(st => ({ ...st, milled: e.v === 1 })) };
+  else if (k === 'krark') x = e.x?.st ? { ...s, storm: s.storm + 1 } : s;   // a cast with Krark triggers; copies never add storm
   return eliminations(x);
 }
 
@@ -257,12 +263,23 @@ function guessMethod(s, winners) {
   const hows = s.seats.map((_, i) => i).filter(i => !winners.has(i)).map(i => s.seats[i].outHow).filter(Boolean);
   if (winners.size > 1) return 'Draw'; if (!hows.length) return 'Combat';
   if (hows.every(h => h === 'conceded')) return 'Concede';
-  if (hows.includes('commander')) return 'Commander damage'; if (hows.includes('poison')) return 'Poison'; return 'Combat';
+  if (hows.includes('commander')) return 'Commander damage'; if (hows.includes('mill')) return 'Mill'; if (hows.includes('poison')) return 'Poison'; return 'Combat';
 }
+const srcName = (e, names) => e.src == null ? '' : e.src === -2 ? 'self' : names[e.src] ?? '?';
+function tagText(e, names) {
+  if (e.src == null && !e.ty) return '';
+  return ` (${[e.ty && dmgLabel(e.ty).toLowerCase(), e.src != null && (e.src === -2 ? 'self' : 'from ' + srcName(e, names))].filter(Boolean).join(', ')})`;
+}
+function coinStr(e) { return (e.x?.f || []).map(w => w ? 'W' : 'L').join(' '); }
 function describe(e, names) {
   const who = names[e.s] ?? '';
-  if (e.k === 'life') return `${who} life ${signed(e.d)}`;
-  if (e.k === 'poison') return `${who} poison ${signed(e.d)}`;
+  if (e.k === 'life') return `${who} life ${signed(e.d)}${tagText(e, names)}`;
+  if (e.k === 'poison') return `${who} poison ${signed(e.d)}${tagText(e, names)}`;
+  if (e.k === 'c:mill') return `${who} milled ${signed(e.d)}${tagText(e, names)}`;
+  if (e.k === 'decked') return e.v === 1 ? `${who} decked out (mill)${e.src != null ? ' by ' + srcName(e, names) : ''}` : `${who} not decked after all`;
+  if (e.k === 'krark') return `${who} cast with ${(e.x?.f || []).length} Krark trigger${(e.x?.f || []).length === 1 ? '' : 's'}: ${coinStr(e)} → ${e.d} cop${e.d === 1 ? 'y' : 'ies'}${e.v ? ', back to hand' : ''}`;
+  if (e.k === 'flip') return `${who} flipped a coin: ${e.d ? 'won' : 'lost'}`;
+  if (e.k === 'seats') return 'Seats rearranged';
   if (e.k.startsWith('c:')) return `${who} ${(COUNTERS.find(c => c[0] === e.k.slice(2)) || [0, e.k.slice(2)])[1]} ${signed(e.d)}`;
   if (e.k === 'cmd') return `${who} commander damage ${signed(e.d)} from ${names[Math.floor(e.v / 2)] ?? '?'}${e.v % 2 ? ' (partner)' : ''}`;
   if (e.k === 'mana') return `${who} ${MANA[e.v] ?? '?'} mana ${signed(e.d)}`;
@@ -320,17 +337,40 @@ function startGame() {
     events: [], winMethod: null, turns: 1, voided: false };
   putGame(g); S.liveId = g.id; go('play');
 }
-function event(k, s = -1, d = 0, v = 0) {
+function event(k, s = -1, d = 0, v = 0, extra = null) {
   const g = live(); if (!g) return;
   const t = now(), last = g.events[g.events.length - 1];
   let events;
   // Quick taps/holds on the same life total within 1.5 s become one change, so one Undo takes back the whole swing.
-  if (k === 'life' && last && last.k === 'life' && last.s === s && t - last.t < 1500) {
+  // (Not across a change of direction once tagged, and only with the same source.)
+  if (k === 'life' && last && last.k === 'life' && last.s === s && t - last.t < 1500 && (extra?.src ?? null) === (last.src ?? null) && !(last.ty && Math.sign(d) !== Math.sign(last.d))) {
     const sum = last.d + d;
     events = sum === 0 ? g.events.slice(0, -1) : [...g.events.slice(0, -1), { ...last, t, d: sum }];
-  } else events = [...g.events, { t, k, s, d, v }];
+  } else events = [...g.events, { t, k, s, d, v, ...(extra || {}) }];
   putGame({ ...g, events, updatedAt: t });
   refreshPlay();
+}
+/** Adds a source/type tag to an event already in the log (it doesn't change any totals, so it isn't an Undo step). */
+function tagEvent(idx, patch) {
+  const g = live(); if (!g || !g.events[idx]) return;
+  const events = g.events.slice(); const e = { ...events[idx], ...patch };
+  for (const k of Object.keys(patch)) if (patch[k] == null) delete e[k];
+  events[idx] = e; putGame({ ...g, events, updatedAt: now() }); refreshPlay();
+}
+/** Moves seats around mid-game. order[newSeat] = oldSeat. Every event is renumbered, so the replay stays the same game. */
+function reseat(g, order) {
+  const m = []; order.forEach((old, nw) => m[old] = nw);
+  const mv = x => x >= 0 && m[x] != null ? m[x] : x;
+  const events = g.events.map(e => {
+    const n = { ...e, s: mv(e.s) };
+    if (e.src != null && e.src >= 0) n.src = mv(e.src);
+    if (e.k === 'cmd') n.v = mv(Math.floor(e.v / 2)) * 2 + e.v % 2;
+    if (['active', 'monarch', 'initiative', 'seats'].includes(e.k) && e.v >= 0) n.v = mv(e.v);
+    return n;
+  });
+  const was = replay(g).active;
+  if (g.events.length) events.push({ t: now(), k: 'seats', s: -1, d: 0, v: mv(was) });
+  return { ...g, seats: order.map(o => g.seats[o]), events, updatedAt: now() };
 }
 function undo() { const g = live(); if (!g || !g.events.length) return; putGame({ ...g, events: g.events.slice(0, -1), updatedAt: now() }); refreshPlay(); }
 function finish(winners, method) {
@@ -374,7 +414,7 @@ function render() {
   releaseWakeLock();
   const app = $('#app'); $('#overlay').innerHTML = '';
   if (S.screen === 'play' && live()) { renderPlay(); return; }
-  document.documentElement.style.overflow = '';
+  document.documentElement.style.overflow = ''; document.documentElement.classList.remove('rot');
   const f = { home: renderHome, setup: renderSetup, decks: renderDeckPicker, end: renderEnd, stats: renderStats, game: renderGameDetail, settings: renderSettings }[S.screen] || renderHome;
   if ((S.screen === 'end') && !live()) { S.screen = 'home'; return render(); }
   app.innerHTML = `<div class="page"><div class="wrap">${f()}</div></div>`;
@@ -467,7 +507,7 @@ window.addEventListener('appinstalled', () => { S.installEvt = null; S.meta.inst
 
 // ------------------------------------------------------------------ dialogs
 function dialog(html) { $('#overlay').innerHTML = `<div class="dim" data-act="dimClose"><div class="dialog" role="dialog" aria-modal="true">${html}</div></div>`; }
-function closeDialog() { $('#overlay').innerHTML = ''; }
+function closeDialog() { const had = !!$('#overlay').innerHTML; $('#overlay').innerHTML = ''; if (had && S.screen === 'play' && live()) refreshPlay(); }
 ACT.closeDialog = closeDialog;
 ACT.dimClose = (a, e) => { if (e.target === a) closeDialog(); };
 function closeOverlay() { closeDialog(); for (const p of document.querySelectorAll('.inpanel,.manabar')) p.remove(); quickOpen = false; refreshPlay(); }
@@ -503,10 +543,20 @@ function renderSetup() {
       ${d ? `<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">${eloBadge('Forge', d.forgeElo, S.tableGuide ? null : ref)}${eloBadge('Table', tableElo(d.id), S.tableGuide ? ref : null)}</div>` : ''}
       <button class="pill sec small" data-act="randomDeck" data-i="${i}" aria-label="Random deck">🎲</button></div>`;
   }).join('')}
+  ${seats.length >= 2 ? `<div class="glass"><div class="row"><div class="label grow">Seats · clockwise ↻</div>
+      <button class="pill sec small" data-act="seatRot">↻ Rotate</button><button class="pill sec small" data-act="seatShuffle">Shuffle</button></div>
+    <div class="muted small">${setupPick >= 0 ? `Now tap where <b>${esc(pname(seats[setupPick].p))}</b> should sit.` : 'Tap two players to swap seats. This is how the screen will be laid out.'}</div>
+    ${seatMapHtml(seats.map(x => pname(x.p)), setupPick, i => `data-act="seatSwap" data-i="${i}"`)}</div>` : ''}
   ${spread != null ? `<div class="spread" style="color:${spread <= 60 ? 'var(--good)' : spread <= 150 ? 'var(--warn)' : 'var(--bad)'}">Spread: ${spread} Elo between the strongest and weakest deck</div>` : ''}
   <div class="footer-btn"><button class="pill block" style="font-size:21px;padding:16px" data-act="start" ${seats.length < 2 ? 'disabled' : ''}>${seats.length < 2 ? 'Pick at least 2 players' : 'Start game'}</button></div>`;
 }
-ACT.togglePlayer = a => { const id = a.dataset.id, i = S.setupSeats.findIndex(x => x.p === id); if (i >= 0) S.setupSeats.splice(i, 1); else if (S.setupSeats.length < 6) S.setupSeats.push({ p: id, d: null }); else toast('Six players max.'); render(); };
+let setupPick = -1;
+ACT.seatSwap = a => { const j = +a.dataset.i, L = S.setupSeats;
+  if (setupPick < 0) setupPick = j; else if (setupPick === j) setupPick = -1; else { [L[setupPick], L[j]] = [L[j], L[setupPick]]; setupPick = -1; }
+  const y = scrollY; render(); scrollTo(0, y); };
+ACT.seatRot = () => { const L = S.setupSeats; if (L.length) L.unshift(L.pop()); setupPick = -1; const y = scrollY; render(); scrollTo(0, y); };
+ACT.seatShuffle = () => { const L = S.setupSeats; for (let k = L.length - 1; k > 0; k--) { const r = rint(0, k); [L[k], L[r]] = [L[r], L[k]]; } setupPick = -1; const y = scrollY; render(); scrollTo(0, y); };
+ACT.togglePlayer = a => { setupPick = -1; const id = a.dataset.id, i = S.setupSeats.findIndex(x => x.p === id); if (i >= 0) S.setupSeats.splice(i, 1); else if (S.setupSeats.length < 6) S.setupSeats.push({ p: id, d: null }); else toast('Six players max.'); render(); };
 ACT.addGuest = () => askText('Guest player', 'Name', n => { const p = addPlayer(n); if (S.setupSeats.length < 6) S.setupSeats.push({ p: p.id, d: null }); closeDialog(); render(); });
 ACT.life = a => { S.setupLife = +a.dataset.v; render(); };
 ACT.guide = a => { S.tableGuide = a.dataset.v === '1'; render(); };
@@ -625,15 +675,30 @@ document.addEventListener('input', e => { if (e.target.id === 'dpq') { DP.q = e.
 let quickOpen = false, rollText = '', overPrompt = true, panelState = [], wakeLock = null, timerH = null;
 const lifeArt = (life, start, out) => out ? 'dying' : life > start ? 'epic' : life * 10 <= start * 3 ? 'dying' : 'normal';
 
+// Seats go clockwise around the phone: along the top row left to right, then back along the bottom row right to left
+// (upright: down the right column and back up the left). Turns follow seat numbers, so play goes clockwise.
 function layout(n, portrait) {
-  if (portrait) return n <= 4 ? Array.from({ length: n }, (_, i) => [i]) : n === 5 ? [[0, 1], [2, 3], [4]] : [[0, 1], [2, 3], [4, 5]];
-  return { 2: [[0, 1]], 3: [[0, 1, 2]], 4: [[0, 1], [2, 3]], 5: [[0, 1, 2], [3, 4]], 6: [[0, 1, 2], [3, 4, 5]] }[n] || [[0, 1]];
+  if (portrait) return { 2: [[0], [1]], 3: [[0, 1], [2]], 4: [[0, 1], [3, 2]], 5: [[0, 1], [4, 2], [3]], 6: [[0, 1], [5, 2], [4, 3]] }[n] || [[0], [1]];
+  return { 2: [[0], [1]], 3: [[0, 1], [2]], 4: [[0, 1], [3, 2]], 5: [[0, 1, 2], [4, 3]], 6: [[0, 1, 2], [5, 4, 3]] }[n] || [[0], [1]];
+}
+// Landscape by default: with the phone upright (or rotation locked), the play screen is turned sideways in CSS.
+const orientPref = () => S.meta.orient || 'landscape';
+const wantRot = () => S.screen === 'play' && !!live() && orientPref() === 'landscape' && innerHeight > innerWidth;
+function applyRot() {
+  const r = wantRot(), el = document.documentElement;
+  el.classList.toggle('rot', r); el.style.setProperty('--vw', innerWidth + 'px'); el.style.setProperty('--vh', innerHeight + 'px');
+  return r;
+}
+function tryLockLandscape() {
+  if (orientPref() !== 'landscape' || !isStandalone()) return;
+  try { screen.orientation?.lock?.('landscape').catch(() => { }); } catch { }
 }
 
 function renderPlay() {
   const g = live(); const n = g.seats.length;
   document.documentElement.style.overflow = 'hidden';
-  const portrait = innerHeight > innerWidth; renderPlay.portrait = portrait;
+  const rot = applyRot(); tryLockLandscape();
+  const portrait = !rot && innerHeight > innerWidth; renderPlay.portrait = portrait; renderPlay.rot = rot;
   const rows = layout(n, portrait);
   const flip = !!S.meta.faceAcross;
   const half = Math.ceil(rows.length / 2);
@@ -645,11 +710,11 @@ function renderPlay() {
   });
   // One column of wide panels (phone upright): the centre button moves to the left edge, off the names and numbers.
   const cx = portrait && rows.every(r => r.length === 1) ? `calc(var(--sal) + 52px)` : '50%';
-  html += `</div><button class="center" id="center" style="--cx:${cx}" aria-label="Table menu"><small>TURN</small><b id="turnNo">1</b></button><div id="quickHost"></div>`;
+  html += `</div><button class="center" id="center" style="--cx:${cx}" aria-label="Table menu"><small>TURN ↻</small><b id="turnNo">1</b></button><div id="quickHost"></div>`;
   $('#app').innerHTML = html;
   panelState = [];
   g.seats.forEach((_, i) => bindPanel(i));
-  $('#center').onclick = () => { quickOpen = !quickOpen; rollText = ''; refreshPlay(); };
+  $('#center').onclick = () => openMenu('turn');
   requestWakeLock();
   clearInterval(timerH); timerH = setInterval(() => { const t = $('.panel.active .timer'); const st = live() && replay(live()); if (t && st) t.textContent = mmss(now() - st.turnStartedAt); }, 1000);
   refreshPlay();
@@ -674,7 +739,7 @@ function panelHtml(g, i, flip) {
       <circle cx="2" cy="22" r="3.7" fill="#FFF6D0"/><circle cx="35" cy="6" r="3.7" fill="#FFF6D0"/><circle cx="65" cy="6" r="3.7" fill="#FFF6D0"/><circle cx="98" cy="22" r="3.7" fill="#FFF6D0"/></svg>
     <div class="frame"></div>
     <div class="halves"><div class="minus" data-h="-1"></div><div class="plus" data-h="1"></div></div>
-    <div class="lifebox"><div class="life" data-life="${i}">40</div><div class="bubble"></div></div>
+    <div class="lifebox"><div class="life" data-life="${i}">40</div><div class="bubble"></div><button class="tagbtn" data-tag="${i}" hidden>Who? 🏷</button></div>
     <div class="who">${p?.art ? '' : portraitHtml(seat.player, 38)}<div class="names"><b>${esc(pname(seat.player))}</b>${d ? `<span>${esc(d.title)}</span>` : ''}</div>
       <button class="mini" data-mana="${i}">Mana</button><button class="mini" data-more="${i}" aria-label="Counters">•••</button></div>
     <div class="chips"><div class="c"></div><div class="turnrow" hidden><span class="timer"></span><button class="pill small" data-endturn>End turn ▸</button></div></div>
@@ -698,13 +763,15 @@ function holdRepeat(el, step) {
 
 function bindPanel(i) {
   const el = $('#p' + i); panelState[i] = { bubble: 0, bubbleH: null, mana: false };
-  const life = d => { event('life', i, d); const ps = panelState[i]; ps.bubble += d; clearTimeout(ps.bubbleH); ps.bubbleH = setTimeout(() => { ps.bubble = 0; refreshPlay(); }, 1600); refreshPlay(); };
+  const life = d => { event('life', i, d); const ps = panelState[i]; ps.bubble += d; clearTimeout(ps.bubbleH); ps.bubbleH = setTimeout(() => { ps.bubble = 0; refreshPlay(); }, 1600);
+    clearTimeout(ps.tagH); ps.tagH = setTimeout(refreshPlay, TAG_MS + 100); refreshPlay(); };
   holdRepeat(el.querySelector('.minus'), k => life(-k));
   holdRepeat(el.querySelector('.plus'), k => life(k));
   el.querySelector('.life').addEventListener('click', () => openKeypad(i, life));
   el.querySelector('[data-mana]').addEventListener('click', () => { panelState[i].mana = !panelState[i].mana; refreshPlay(); });
   el.querySelector('[data-more]').addEventListener('click', () => openCounters(i));
   el.querySelector('[data-endturn]').addEventListener('click', () => event('turn'));
+  el.querySelector('[data-tag]').addEventListener('click', () => { const k = lastLossIdx(live(), i); if (k >= 0) openTag(i, k); });
   el.querySelector('.outcover').addEventListener('click', () => openCounters(i));
   const img = el.querySelector('.art'); if (img) img.addEventListener('load', () => placeCrown(i));
 }
@@ -749,7 +816,9 @@ function refreshPlay() {
     el.querySelector('.chips .c').textContent = chips.join('   ');
     const tr = el.querySelector('.turnrow'); tr.hidden = !(active && !isOver(s));
     if (active) el.querySelector('.timer').textContent = mmss(now() - s.turnStartedAt);
-    el.querySelector('.outwhy').textContent = out ? ({ commander: '21 commander damage', poison: '10 poison', conceded: 'conceded' }[st.outHow] || '0 life') + ` · turn ${st.outTurn}` : '';
+    const li = lastLossIdx(g, i), le = g.events[li];
+    el.querySelector('[data-tag]').hidden = !(le && le.src == null && !le.ty && now() - le.t < TAG_MS && !out);
+    el.querySelector('.outwhy').textContent = out ? ({ commander: '21 commander damage', poison: '10 poison', conceded: 'conceded', mill: 'decked out (mill)' }[st.outHow] || '0 life') + ` · turn ${st.outTurn}` : '';
     // mana bar
     const mb = el.querySelector('.manabar');
     if (ps.mana && !out) { if (!mb) el.insertAdjacentHTML('beforeend', manaBarHtml(i)); updateManaBar(el, st); }
@@ -760,16 +829,6 @@ function refreshPlay() {
   });
   // centre button
   const c = $('#center'); c.className = 'center' + (s.dayNight === 1 ? ' day' : s.dayNight === 2 ? ' night' : ''); $('#turnNo').textContent = s.turn;
-  // quick bar
-  const qh = $('#quickHost');
-  if (quickOpen) {
-    qh.innerHTML = `<div class="quick ${$('#center').style.getPropertyValue('--cx') === '50%' ? '' : 'side'}" id="quick">${rollText ? `<div class="roll">${esc(rollText)}</div>` : ''}<div class="qbar">
-      <button class="pill sec qtop" data-q="undo">↶ Undo</button>
-      <div class="storm qtop"><button class="round" data-q="storm-">−</button><div class="v"><small>STORM</small><b class="${s.storm ? 'on' : ''}">${s.storm}</b></div><button class="round" data-q="storm+">+</button></div>
-      <div class="gap"></div>
-      <button class="pill sec" data-q="d20">d20</button><button class="pill" data-q="turn">Next turn ▸</button><button class="pill sec" data-q="more">More</button></div>
-      <div class="qhint">${esc(names[s.active] || '')}'s turn · tap outside to close</div></div>`;
-  } else qh.innerHTML = '';
   if (isOver(s) && overPrompt && !$('#overlay').innerHTML) {
     const left = alive(s)[0];
     dialog(`<h2>Game over?</h2><p class="muted">${left != null ? esc(names[left]) + ' is the last one standing.' : 'Nobody is left standing.'}</p>
@@ -801,17 +860,8 @@ function placeCrown(i) {
   Object.assign(crown.style, { left: `${cx - cw / 2}px`, top: `${b - ch}px`, width: `${cw}px`, height: `${ch}px` });
 }
 addEventListener('resize', () => { if (S.screen === 'play' && live()) { clearTimeout(placeCrown.h); placeCrown.h = setTimeout(() => {
-  const portrait = innerHeight > innerWidth; if (portrait !== renderPlay.portrait) { renderPlay.portrait = portrait; renderPlay(); } else live().seats.forEach((_, i) => placeCrown(i)); }, 150); } });
-
-document.addEventListener('click', e => {
-  const q = e.target.closest('[data-q]');
-  if (q) { const k = q.dataset.q;
-    if (k === 'undo') undo(); else if (k === 'storm-') event('storm', -1, -1); else if (k === 'storm+') event('storm', -1, 1);
-    else if (k === 'd20') { rollText = '🎲 ' + rint(1, 20); refreshPlay(); } else if (k === 'turn') { quickOpen = false; event('turn'); }
-    else if (k === 'more') { quickOpen = false; refreshPlay(); openMenu(); }
-    return; }
-  if (e.target.id === 'quick' || (e.target.closest('#quick') && !e.target.closest('.qbar'))) { quickOpen = false; refreshPlay(); }
-});
+  const rot = wantRot(), portrait = !rot && innerHeight > innerWidth;
+  if (portrait !== renderPlay.portrait || rot !== renderPlay.rot) { renderPlay(); if ($('.sheet')) openMenu(); } else { applyRot(); live().seats.forEach((_, i) => placeCrown(i)); } }, 150); } });
 
 function manaBarHtml(i) {
   return `<div class="manabar">${[...MANA].map((c, m) => `<button class="mana ${c}" data-m="${m}">${c}</button>`).join('')}<button class="mana clear" data-mclear aria-label="Empty mana pool">✕</button></div>`;
@@ -861,17 +911,31 @@ function openCounters(i) {
   box.addEventListener('click', e => {
     if (e.target.closest('[data-cdone]')) { box.remove(); return; }
     const b = e.target.closest('[data-ev]'); if (!b) return;
-    const [k, s, d, v] = JSON.parse(b.dataset.ev); event(k, s, d, v);
+    const [k, s, d, v, blame] = JSON.parse(b.dataset.ev);
+    if (k === 'blame') { panelState[i].blame = v; const g = live(); fillCounters(box, i, g, replay(g), g.seats.map(x => pname(x.player))); return; }
+    const src = blame ? blameOf(i) : null;
+    const attach = k === 'life' ? d < 0 : k === 'decked' ? v === 1 : d > 0;
+    event(k, s, d, v, src != null && attach ? { src } : null);
   });
   const g = live(); fillCounters(box, i, g, replay(g), g.seats.map(x => pname(x.player)));
 }
+// Who caused the changes made in a player's counters panel. Defaults to whoever's turn it is (unless it's their own turn).
+function blameOf(i) {
+  const ps = panelState[i] || {}; if (ps.blame !== undefined) return ps.blame;
+  const a = replay(live()).active; return a !== i ? a : null;
+}
 function fillCounters(box, i, g, s, names) {
-  const st = s.seats[i], sc = box.querySelector('.scroll'), y = sc.scrollTop;
-  const step = (label, v, ev, warn) => `<div class="stepper"><span class="l">${esc(label)}</span><button data-ev='${JSON.stringify([ev[0], ev[1], -1, ev[2] ?? 0])}'>−</button><span class="v ${warn ? 'warn' : ''}">${v}</span><button data-ev='${JSON.stringify([ev[0], ev[1], 1, ev[2] ?? 0])}'>+</button></div>`;
-  let h = step('Life', st.life, ['life', i]) + step('Poison', st.poison, ['poison', i], st.poison >= 7) + `<div class="label">Commander damage taken</div>`;
+  const st = s.seats[i], sc = box.querySelector('.scroll'), y = sc.scrollTop, bl = blameOf(i);
+  const step = (label, v, ev, warn, blame) => `<div class="stepper"><span class="l">${esc(label)}</span><button data-ev='${JSON.stringify([ev[0], ev[1], -1, ev[2] ?? 0, blame ? 1 : 0])}'>−</button><span class="v ${warn ? 'warn' : ''}">${v}</span><button data-ev='${JSON.stringify([ev[0], ev[1], 1, ev[2] ?? 0, blame ? 1 : 0])}'>+</button></div>`;
+  let h = `<div class="blame"><span class="muted small">From</span>${g.seats.map((_, j) => j === i ? '' : `<button class="chip ${bl === j ? 'on' : ''}" data-ev='${JSON.stringify(['blame', i, 0, j])}'>${esc(names[j])}</button>`).join('')}
+    <button class="chip ${bl === -2 ? 'on' : ''}" data-ev='${JSON.stringify(['blame', i, 0, -2])}'>Self</button><button class="chip ${bl == null ? 'on' : ''}" data-ev='${JSON.stringify(['blame', i, 0, null])}'>?</button></div>`;
+  h += step('Life', st.life, ['life', i], false, true) + step('Poison', st.poison, ['poison', i], st.poison >= 7, true)
+    + step('Cards milled', st.counters.mill || 0, ['c:mill', i], false, true)
+    + `<button class="pill sec small" data-ev='${JSON.stringify(['decked', i, 0, st.milled ? 0 : 1, 1])}'>${st.milled ? 'Undo decked out' : 'Decked out (drew from an empty library)'}</button>`
+    + `<div class="label">Commander damage taken</div>`;
   g.seats.forEach((o, j) => { if (j === i) return; const cmds = deck(o.deck)?.commanders || [];
     for (let c = 0; c < (cmds.length >= 2 ? 2 : 1); c++) { const v = st.cmd[j * 2 + c] || 0; h += step(`${names[j]}: ${cmds[c] || 'commander'}`, v, ['cmd', i, j * 2 + c], v >= 15); } });
-  h += `<div class="label">Counters</div>` + COUNTERS.map(([k, label]) => step(k === 'tax' ? `${label} (casts, +2 each)` : label, st.counters[k] || 0, ['c:' + k, i])).join('');
+  h += `<div class="label">Counters</div>` + COUNTERS.filter(c => c[0] !== 'mill').map(([k, label]) => step(k === 'tax' ? `${label} (casts, +2 each)` : label, st.counters[k] || 0, ['c:' + k, i])).join('');
   h += `<div class="label">Mana pool (emptied at end of turn)</div><div class="row">${[...MANA].map((c, m) => `<button class="mana ${c} ${st.mana[m] ? 'has' : ''}" data-ev='${JSON.stringify(['mana', i, 1, m])}'>${st.mana[m] || c}</button>`).join('')}
     <button class="pill sec small" data-ev='${JSON.stringify(['manaclear', i, 0, 0])}'>Empty</button></div>
     <div class="row"><button class="chip ${st.blessing ? 'on' : ''}" data-ev='${JSON.stringify(['blessing', i, 0, 0])}'>City's blessing</button>
@@ -881,45 +945,224 @@ function fillCounters(box, i, g, s, names) {
   sc.innerHTML = h; sc.scrollTop = y;
 }
 
-function openMenu(view = 'main', result = '') {
-  const g = live(); if (!g) return; const s = replay(g), names = g.seats.map(x => pname(x.player));
-  const b = (label, act, primary) => `<button class="pill ${primary ? '' : 'sec'}" data-m="${act}">${label}</button>`;
-  let body = '';
-  if (view === 'log') body = `<div class="log" id="logBox">${g.events.map(e => `<div>${clock(e.t)}  ${esc(describe(e, names))}</div>`).join('') || '<div>Nothing yet.</div>'}</div>${b('Back', 'main')}`;
-  else if (view.startsWith('pick:')) { const what = view.slice(5);
-    body = `<b>${{ monarch: 'Who is the monarch?', initiative: 'Who has the initiative?', active: 'Whose turn is it?' }[what]}</b><div class="mgrid">${names.map((n, j) => b(esc(n), `set:${what}:${j}`)).join('')}${what !== 'active' ? b('Nobody', `set:${what}:-1`) : ''}</div>`; }
-  else if (view === 'quit') body = `<b>Leave this game without a result?</b><p class="muted small">It's kept in the history as abandoned and doesn't count for Elo.</p><div class="row">${b('No', 'main')}${b('Abandon game', 'abandon', true)}</div>`;
-  else body = `${result ? `<div class="roll" style="text-align:center">${esc(result)}</div>` : ''}<div class="mgrid">
-    ${b('Next turn ▸', 'turn', true)}${b('Undo ↶', 'undo')}${b('Roll d20', 'd20')}${b('Roll d6', 'd6')}${b('Flip coin', 'coin')}
-    ${b('Random first player', 'first')}${b('Set whose turn', 'pick:active')}${b('Monarch 👑', 'pick:monarch')}${b('Initiative 🗝', 'pick:initiative')}
-    ${b(s.dayNight === 1 ? '☀ Day → Night' : s.dayNight === 2 ? '☾ Night → Day' : 'Start day/night', 'dn')}${b('Day/night off', 'dnoff')}
-    ${b('Storm −', 'storm-')}${b('Storm ' + s.storm, 'noop')}${b('Storm +', 'storm+')}
-    ${b(S.meta.faceAcross ? 'Panels: all one way' : 'Panels: face across', 'flip')}${b('Game log', 'log')}
-    ${b('End game & record', 'end', true)}${b('Home (game stays saved)', 'home')}${b('Abandon game', 'quit')}</div>`;
-  dialog(`<div class="row" style="flex-wrap:nowrap"><div class="grow"><h2>Turn ${s.turn} · ${esc(names[s.active])}'s turn</h2><div class="muted small">Game time ${duration(now() - g.startedAt)} · ${g.events.length} changes</div></div><button class="pill sec small" data-act="closeDialog">Close</button></div>${body}`);
-  $('.dialog').dataset.menu = '1';
-  const lb = $('#logBox'); if (lb) lb.scrollTop = lb.scrollHeight;
+// ------------------------------------------------------------------ damage tags + report
+const TAG_MS = 8000;   // how long the "Who?" button stays on a panel after a life loss
+function lastLossIdx(g, i) {
+  if (!g) return -1;
+  for (let k = g.events.length - 1; k >= 0; k--) { const e = g.events[k]; if (e.k === 'life' && e.s === i) return e.d < 0 ? k : -1; }
+  return -1;
+}
+function tagChoicesHtml(g, idx, names, attr) {
+  const e = g.events[idx];
+  return `<div class="row tagrow"><span class="muted small">From</span>${g.seats.map((_, j) => j === e.s ? '' : `<button class="chip ${e.src === j ? 'on' : ''}" ${attr('src', j)}>${esc(names[j])}</button>`).join('')}<button class="chip ${e.src === -2 ? 'on' : ''}" ${attr('src', -2)}>Self</button></div>
+  <div class="row tagrow"><span class="muted small">Kind</span>${DMG_TYPES.map(([k, l]) => `<button class="chip ${e.ty === k ? 'on' : ''}" ${attr('ty', k)}>${l}</button>`).join('')}</div>`;
+}
+// The panel's "Who?" button opens the Damage tab with that loss ready to tag (more room than inside a small panel).
+function openTag(i, idx) { menuTab = 'dmg'; seatPick = -1; dmgEdit = idx; openMenu('dmg'); }
+function tagMany(list) {   // [[idx, patch], ...] in one save
+  const g = live(); if (!g || !list.length) return;
+  const events = g.events.slice(); for (const [i, p] of list) events[i] = { ...events[i], ...p };
+  putGame({ ...g, events, updatedAt: now() }); refreshPlay();
+}
+
+/** Who lost how much life to whom, how, and when; from the event log, so it works for every saved game. */
+function damageReport(g) {
+  let s = initial(g.seats.length, g.startingLife, g.startedAt);
+  const R = g.seats.map(() => ({ lost: 0, gained: 0, poison: 0, cmd: 0, milled: 0, src: {}, ty: {}, dealt: 0, out: null }));
+  const rows = [], add = (o, k, d) => o[k] = (o[k] || 0) + d;
+  g.events.forEach((e, idx) => {
+    const b = s; s = apply(s, e);
+    const base = { idx, t: e.t, turn: b.turn, act: b.active, s: e.s, d: e.d };
+    const x = R[e.s];
+    if (x && e.k === 'life' && e.d < 0) { const d = -e.d; x.lost += d; add(x.src, e.src ?? '?', d); add(x.ty, e.ty || '?', d); if (R[e.src]) R[e.src].dealt += d; rows.push({ ...base, kind: 'life', src: e.src, ty: e.ty }); }
+    else if (x && e.k === 'life' && e.d > 0) x.gained += e.d;
+    else if (x && e.k === 'cmd' && e.d) { const j = Math.floor(e.v / 2); x.cmd += e.d; x.lost += e.d; add(x.src, j, e.d); add(x.ty, 'cmd', e.d); if (R[j]) R[j].dealt += e.d; if (e.d > 0) rows.push({ ...base, kind: 'cmd', src: j, ty: 'cmd' }); }
+    else if (x && e.k === 'poison') { x.poison += e.d; if (e.d > 0) rows.push({ ...base, kind: 'poison', src: e.src }); }
+    else if (x && e.k === 'c:mill') { x.milled += e.d; if (e.d > 0) rows.push({ ...base, kind: 'mill', src: e.src }); }
+    else if (x && e.k === 'decked' && e.v === 1) rows.push({ ...base, kind: 'decked', src: e.src });
+    s.seats.forEach((st, i) => {
+      if (isOut(st) && !isOut(b.seats[i])) {
+        const by = e.k === 'cmd' ? Math.floor(e.v / 2) : e.s === i && e.src != null && e.src >= 0 ? e.src : null;
+        R[i].out = { turn: st.outTurn, how: st.outHow, t: e.t, by, onTurnOf: b.active };
+      } else if (!isOut(st)) R[i].out = null;
+    });
+  });
+  return { R, rows };
+}
+const outWord = h => ({ commander: 'commander damage', poison: 'poison', conceded: 'conceded', mill: 'decked (mill)', life: '0 life' }[h] || h);
+function rowText(r, names) {
+  const what = r.kind === 'poison' ? `+${r.d} poison` : r.kind === 'mill' ? `${r.d} cards milled` : r.kind === 'decked' ? 'decked out' : `−${Math.abs(r.d)}${r.kind === 'cmd' ? ' commander' : r.ty ? ' ' + dmgLabel(r.ty).toLowerCase() : ''}`;
+  const from = r.src != null ? (r.src === -2 ? ' (self)' : ` from ${esc(names[r.src] ?? '?')}`) : ` <span class="muted">(${esc(names[r.act] ?? '?')}'s turn)</span>`;
+  return `<span class="muted">T${r.turn} ${clock(r.t)}</span> <b>${esc(names[r.s])}</b> ${what}${from}`;
+}
+function damageHtml(g, open) {
+  const { R, rows } = damageReport(g), names = g.seats.map(x => pname(x.player));
+  const nm = k => k === '?' ? 'untagged' : +k === -2 ? 'self' : names[+k] ?? '?';
+  const parts = o => Object.entries(o).filter(([, v]) => v).sort((a, b) => b[1] - a[1]);
+  const table = `<div class="tablewrap"><table class="t dmg"><tr><th>Player</th><th class="n">Lost</th><th class="n">Dealt</th><th class="n">Gained</th><th class="n">☠</th><th class="n">⚔</th><th class="n">Milled</th><th>Out</th></tr>
+    ${R.map((x, i) => `<tr><td><b>${esc(names[i])}</b></td><td class="n">${x.lost}</td><td class="n">${x.dealt}</td><td class="n">${x.gained}</td><td class="n">${x.poison}</td><td class="n">${x.cmd}</td><td class="n">${x.milled}</td>
+      <td class="small">${x.out ? `T${x.out.turn} ${outWord(x.out.how)}${x.out.by != null ? ' by ' + esc(names[x.out.by]) : x.out.how !== 'conceded' ? ` <span class="muted">(${esc(names[x.out.onTurnOf])}'s turn)</span>` : ''}` : ''}</td></tr>`).join('')}</table></div>`;
+  const detail = R.map((x, i) => x.lost > 0 ? `<div class="small"><b>${esc(names[i])}</b> lost ${x.lost}: ${parts(x.src).map(([k, v]) => `${esc(nm(k))} ${v}`).join(' · ')}
+    <span class="muted">· ${parts(x.ty).map(([k, v]) => `${k === '?' ? 'untagged' : dmgLabel(k).toLowerCase()} ${v}`).join(' · ')}</span></div>` : '').join('');
+  return table + detail + `<details ${open ? 'open' : ''}><summary class="small">Timeline (${rows.length})</summary><div class="log">${rows.map(r => `<div>${rowText(r, names)}</div>`).join('') || 'Nothing yet.'}</div></details>`;
+}
+
+// ------------------------------------------------------------------ Krark / Sakashima coin flips
+// Krark: each trigger flips; a win copies the spell, a loss returns it to hand (later losses do nothing, wins still copy).
+// Krark's Thumb: flip two coins and keep one, so a trigger wins if either is heads (two Thumbs: four coins, and so on).
+const KR = { gid: null, seat: 0, last: null };
+const pct = p => Math.round(p * 100) + '%';
+function krCfg(pid) { S.meta.krark = S.meta.krark || {}; return S.meta.krark[pid] || (S.meta.krark[pid] = { trig: 1, thumbs: 0, storm: true }); }
+function krCast(g, i, single) {
+  const c = krCfg(g.seats[i].player), n = single ? 1 : c.trig, per = Math.pow(2, c.thumbs);
+  const groups = Array.from({ length: n }, () => Array.from({ length: per }, () => Math.random() < .5 ? 1 : 0));
+  const f = groups.map(gr => gr.some(Boolean) ? 1 : 0), wins = f.filter(Boolean).length;
+  KR.last = { seat: i, groups, f, wins, losses: n - wins, single, t: now() };
+  if (single) event('flip', i, wins, 0, { x: { th: c.thumbs } });
+  else event('krark', i, wins, wins < n ? 1 : 0, { x: { f, th: c.thumbs, st: c.storm ? 1 : 0 } });
+}
+function krStats(g, i) {
+  const r = { casts: 0, flips: 0, wins: 0, copies: 0, returned: 0, streak: 0 }; let run = 0;
+  for (const e of g.events) {
+    if (e.s !== i || (e.k !== 'krark' && e.k !== 'flip')) continue;
+    const f = e.k === 'flip' ? [e.d] : e.x?.f || [];
+    if (e.k === 'krark') { r.casts++; r.copies += e.d; r.returned += e.v ? 1 : 0; }
+    for (const w of f) { r.flips++; if (w) { r.wins++; run++; r.streak = Math.max(r.streak, run); } else run = 0; }
+  }
+  return r;
+}
+function krResultHtml(L) {
+  const coins = L.groups.map(gr => `<span class="cgroup ${gr.some(Boolean) ? 'w' : 'l'}">${gr.map(c => `<i class="coin ${c ? 'h' : 't'}">${c ? 'H' : 'T'}</i>`).join('')}</span>`).join('');
+  const text = L.single ? (L.wins ? 'Won the flip' : 'Lost the flip')
+    : `${L.wins} cop${L.wins === 1 ? 'y' : 'ies'} · ${L.losses ? 'spell goes back to hand' : 'spell stays on the stack'}`;
+  return `<div class="krres"><div class="coins">${coins}</div><b class="${L.wins ? 'good' : 'bad'}">${text}</b></div>`;
+}
+
+// ------------------------------------------------------------------ seat map (setup and mid-game)
+function seatMapHtml(names, pick, attr) {
+  const rows = layout(names.length, false);
+  return `<div class="seatmap">${rows.map(r => `<div class="smrow" style="grid-template-columns:repeat(${r.length},1fr)">${r.map(i =>
+    `<button class="smseat ${pick === i ? 'on' : ''}" ${attr(i)}><b>${i + 1}</b><span class="ellipsis">${esc(names[i])}</span></button>`).join('')}</div>`).join('')}<div class="smarrow" aria-hidden="true">↻</div></div>`;
+}
+
+// ------------------------------------------------------------------ table menu (centre button): tabs down the side
+const MENU_TABS = [['turn', '⏭', 'Turn'], ['coins', '🪙', 'Krark'], ['dmg', '💥', 'Damage'], ['table', '👑', 'Table'], ['seats', '🔄', 'Seats'], ['log', '📜', 'Log'], ['game', '⚑', 'Game']];
+let menuTab = 'turn', dmgEdit = -1, seatPick = -1;
+const chipRow = (names, isOn, act, extra = '') => `<div class="row">${names.map((n, j) => `<button class="chip ${isOn(j) ? 'on' : ''}" data-m="${act(j)}">${esc(n)}</button>`).join('')}${extra}</div>`;
+const MENU_VIEWS = {
+  turn(g, s, names, msg) {
+    const nx = nextAlive(s, s.active), last = g.events[g.events.length - 1];
+    return `${msg ? `<div class="roll">${esc(msg)}</div>` : ''}
+    <div class="bigrow"><button class="pill big" data-m="turn">Next turn ▸<small>${esc(names[nx])} is next</small></button>
+      <button class="pill sec big" data-m="undo" ${last ? '' : 'disabled'}>↶ Undo<small class="ellipsis">${last ? esc(describe(last, names)) : 'nothing yet'}</small></button></div>
+    <div class="row"><div class="storm"><button class="round" data-m="storm-">−</button><div class="v"><small>STORM</small><b class="${s.storm ? 'on' : ''}">${s.storm}</b></div><button class="round" data-m="storm+">+</button></div>
+      <span class="grow"></span><button class="pill sec small" data-m="d20">d20</button><button class="pill sec small" data-m="d6">d6</button><button class="pill sec small" data-m="coin">Coin</button></div>
+    <div class="label">Whose turn (clockwise)</div>
+    ${chipRow(names.map((n, j) => `${j + 1}. ${n}`), j => s.active === j, j => `set:active:${j}`, `<button class="chip" data-m="first">🎲 Random first</button>`)}`;
+  },
+  coins(g, s, names) {
+    if (KR.gid !== g.id) { KR.gid = g.id; KR.seat = s.active; KR.last = null; }
+    const i = Math.min(KR.seat, names.length - 1), c = krCfg(g.seats[i].player), p = 1 - Math.pow(.5, Math.pow(2, c.thumbs)), stay = Math.pow(p, c.trig), st = krStats(g, i);
+    const L = KR.last && KR.last.seat === i ? KR.last : null;
+    return `${chipRow(names, j => j === i, j => `kr:seat:${j}`)}
+    <div class="krgrid"><div class="stepper"><span class="l">Krark triggers<small>Krark, Sakashima copies, doublers</small></span><button data-m="kr:trig:-1">−</button><span class="v">${c.trig}</span><button data-m="kr:trig:1">+</button></div>
+      <div class="stepper"><span class="l">Krark's Thumbs<small>flip 2, keep the better one</small></span><button data-m="kr:thumbs:-1">−</button><span class="v">${c.thumbs}</span><button data-m="kr:thumbs:1">+</button></div></div>
+    <div class="row"><button class="pill big grow" data-m="kr:cast">Cast instant / sorcery</button><button class="pill sec" data-m="kr:flip">Single flip</button></div>
+    ${L ? krResultHtml(L) : ''}
+    <div class="muted small">Each trigger wins ${pct(p)}. On average ${(c.trig * p).toFixed(1)} copies per cast; the spell stays on the stack ${pct(stay)} of the time and goes back to hand ${pct(1 - stay)}.
+      <button class="chip ${c.storm ? 'on' : ''}" data-m="kr:storm">Each cast +1 storm</button></div>
+    <div class="label">${esc(names[i])} this game</div>
+    <div class="small">${st.casts} casts · ${st.flips} flips · ${st.wins} won (${st.flips ? Math.round(st.wins * 100 / st.flips) : 0}%) · ${st.copies} copies · back to hand ${st.returned}× · best streak ${st.streak}</div>`;
+  },
+  dmg(g, s, names) {
+    const { rows } = damageReport(g), a = s.active;
+    const un = rows.filter(r => r.kind === 'life' && r.turn === s.turn && r.src == null && !r.ty);
+    const recent = rows.filter(r => r.kind === 'life').slice(-12).reverse();
+    let h = un.length ? `<div class="glass tight"><b>${un.length} untagged this turn</b> <span class="muted small">${un.map(r => `${esc(names[r.s])} ${r.d}`).join(', ')}</span>
+      <div class="row"><span class="muted small">All from ${esc(names[a])}:</span>${DMG_TYPES.slice(0, 3).map(([k, l]) => `<button class="chip" data-m="tagall:${k}">${l}</button>`).join('')}</div></div>` : '';
+    h += `<div class="label">Recent life losses · tap one to tag it</div>`;
+    h += recent.map(r => { const e = g.events[r.idx];
+      return `<div class="dline ${dmgEdit === r.idx ? 'sel' : ''}" data-m="dedit:${r.idx}">${rowText(r, names)} ${e.src == null && !e.ty ? '<span class="tagme">tag ▸</span>' : ''}</div>`
+        + (dmgEdit === r.idx ? `<div class="tagbox">${a !== r.s && e.src == null && !e.ty ? `<button class="pill small" data-m="tagq:${r.idx}">⚔ ${esc(names[a])} · combat</button>` : ''}${tagChoicesHtml(g, r.idx, names, (k, v) => `data-m="tag:${r.idx}:${k}:${v}"`)}</div>` : ''); }).join('') || '<div class="muted small">No life lost yet.</div>';
+    return h + `<div class="label">This game</div>` + damageHtml(g);
+  },
+  table(g, s, names, msg) {
+    return `${msg ? `<div class="roll">${esc(msg)}</div>` : ''}
+    <div class="label">Monarch 👑</div>${chipRow(names, j => s.monarch === j, j => `set:monarch:${s.monarch === j ? -1 : j}`)}
+    <div class="label">Initiative 🗝</div>${chipRow(names, j => s.initiative === j, j => `set:initiative:${s.initiative === j ? -1 : j}`)}
+    <div class="label">Day / night</div><div class="row">${[['☀ Day', 1], ['☾ Night', 2], ['Off', 0]].map(([l, v]) => `<button class="chip ${s.dayNight === v ? 'on' : ''}" data-m="dn:${v}">${l}</button>`).join('')}</div>
+    <div class="label">Dice</div><div class="row"><button class="pill sec small" data-m="d20">d20</button><button class="pill sec small" data-m="d6">d6</button><button class="pill sec small" data-m="coin">Coin</button><button class="pill sec small" data-m="first">Random first player</button></div>
+    <div class="label">Screen</div><div class="row"><button class="chip ${orientPref() === 'landscape' ? 'on' : ''}" data-m="orient:landscape">Always landscape</button><button class="chip ${orientPref() === 'auto' ? 'on' : ''}" data-m="orient:auto">Follow the phone</button>
+      <button class="chip ${S.meta.faceAcross ? 'on' : ''}" data-m="flip">Top row faces across</button></div>`;
+  },
+  seats(g, s, names) {
+    return `<div class="muted small">Turns go clockwise in seat order. Tap two players to swap seats.${seatPick >= 0 ? ` <b style="color:var(--cyan)">Now tap where ${esc(names[seatPick])} should sit.</b>` : ''}</div>
+    ${seatMapHtml(names, seatPick, i => `data-m="seat:${i}"`)}
+    <div class="row"><button class="pill sec small" data-m="seatrot">↻ Everyone moves one seat</button><span class="muted small">Life, counters and the log move with each player.</span></div>`;
+  },
+  log(g, s, names) { return `<div class="log full">${g.events.map(e => `<div><span class="muted">${clock(e.t)}</span> ${esc(describe(e, names))}</div>`).join('') || '<div>Nothing yet.</div>'}</div>`; },
+  game(g, s, names, msg) {
+    return msg === 'confirm' ? `<b>Leave this game without a result?</b><p class="muted small">It's kept in the history as abandoned and doesn't count for Elo.</p><div class="row"><button class="pill sec" data-m="tab:game">No</button><button class="pill" data-m="abandon">Abandon game</button></div>`
+      : `<div class="bigrow"><button class="pill big" data-m="end">End game & record</button><button class="pill sec big" data-m="home">Home<small>game stays saved</small></button></div><button class="pill sec small" data-m="quit">Abandon game…</button>`;
+  },
+};
+function openMenu(tab = menuTab, msg = '') {
+  const g = live(); if (!g) return;
+  if (tab !== menuTab) { dmgEdit = -1; seatPick = -1; }
+  menuTab = MENU_VIEWS[tab] ? tab : 'turn';
+  const s = replay(g), names = g.seats.map(x => pname(x.player));
+  const old = $('.sheet .sbody'), keep = old && old.dataset.tab === menuTab ? old.scrollTop : 0;
+  $('#overlay').innerHTML = `<div class="dim sheetdim" data-act="dimClose"><div class="dialog sheet" data-menu="1" role="dialog" aria-modal="true">
+    <nav class="rail">${MENU_TABS.map(([k, ic, l]) => `<button class="${k === menuTab ? 'on' : ''}" data-m="tab:${k}"><span>${ic}</span>${l}</button>`).join('')}</nav>
+    <div class="smain"><div class="shead"><div class="grow ellipsis"><b>Turn ${s.turn} · ${esc(names[s.active])}</b> <span class="muted small">${duration(now() - g.startedAt)} game · ${mmss(now() - s.turnStartedAt)} this turn</span></div><button class="pill sec small" data-act="closeDialog" aria-label="Close">✕</button></div>
+    <div class="sbody" data-tab="${menuTab}">${MENU_VIEWS[menuTab](g, s, names, msg)}</div></div></div></div>`;
+  const nb = $('.sheet .sbody'); nb.scrollTop = menuTab === 'log' ? nb.scrollHeight : keep;
 }
 document.addEventListener('click', e => {
-  const m = e.target.closest('.dialog[data-menu] [data-m]'); if (!m) return;
-  const a = m.dataset.m, g = live(); if (!g) return; const n = g.seats.length, names = g.seats.map(x => pname(x.player));
-  if (a === 'main' || a === 'log' || a === 'quit' || a.startsWith('pick:')) return openMenu(a);
-  if (a.startsWith('set:')) { const [, what, v] = a.split(':'); event(what, -1, 0, +v); return openMenu(); }
-  const again = r => openMenu('main', r);
-  switch (a) {
-    case 'turn': event('turn'); return openMenu();
+  const m = e.target.closest('.dialog[data-menu] [data-m]'); if (!m || m.disabled) return;
+  const g = live(); if (!g) return; const n = g.seats.length, names = g.seats.map(x => pname(x.player));
+  const [cmd, x, y, z] = m.dataset.m.split(':');
+  const roll = r => openMenu(menuTab, r);
+  switch (cmd) {
+    case 'tab': return openMenu(x);
+    case 'set': event(x, -1, 0, +y); return openMenu();
+    case 'turn': event('turn'); closeDialog(); return;
     case 'undo': undo(); return openMenu();
-    case 'd20': return again('d20: ' + rint(1, 20));
-    case 'd6': return again('d6: ' + rint(1, 6));
-    case 'coin': return again(Math.random() < .5 ? 'Heads' : 'Tails');
-    case 'first': { const j = rint(0, n - 1); event('active', -1, 0, j); return again(`${names[j]} goes first`); }
-    case 'dn': { const s = replay(g); event('daynight', -1, 0, s.dayNight === 1 ? 2 : 1); return openMenu(); }
-    case 'dnoff': event('daynight', -1, 0, 0); return openMenu();
+    case 'd20': return roll('d20: ' + rint(1, 20));
+    case 'd6': return roll('d6: ' + rint(1, 6));
+    case 'coin': return roll(Math.random() < .5 ? 'Heads' : 'Tails');
+    case 'first': { const j = rint(0, n - 1); event('active', -1, 0, j); return roll(`${names[j]} goes first`); }
+    case 'dn': event('daynight', -1, 0, +x); return openMenu();
     case 'storm-': event('storm', -1, -1); return openMenu();
     case 'storm+': event('storm', -1, 1); return openMenu();
-    case 'flip': S.meta.faceAcross = !S.meta.faceAcross; saveMeta(); closeDialog(); renderPlay(); return;
+    case 'flip': S.meta.faceAcross = !S.meta.faceAcross; saveMeta(); renderPlay(); return openMenu();
+    case 'orient': S.meta.orient = x; saveMeta(); renderPlay(); return openMenu();
+    case 'kr': {
+      const i = Math.min(KR.seat, n - 1), c = krCfg(g.seats[i].player);
+      if (x === 'seat') KR.seat = +y;
+      else if (x === 'trig') c.trig = Math.max(1, Math.min(16, c.trig + +y));
+      else if (x === 'thumbs') c.thumbs = Math.max(0, Math.min(3, c.thumbs + +y));
+      else if (x === 'storm') c.storm = !c.storm;
+      else if (x === 'cast') krCast(g, i, false);
+      else if (x === 'flip') krCast(g, i, true);
+      saveMeta(); return openMenu();
+    }
+    case 'dedit': dmgEdit = dmgEdit === +x ? -1 : +x; return openMenu();
+    case 'tag': { const idx = +x, v = y === 'src' ? +z : z, ev = g.events[idx]; if (ev) tagEvent(idx, { [y]: ev[y] === v ? null : v });
+      const ne = live().events[idx]; if (ne && ne.src != null && ne.ty) dmgEdit = -1; return openMenu(); }
+    case 'tagq': tagEvent(+x, { src: replay(g).active, ty: 'combat' }); dmgEdit = -1; return openMenu();
+    case 'tagall': { const s = replay(g); tagMany(damageReport(g).rows.filter(r => r.kind === 'life' && r.turn === s.turn && r.src == null && !g.events[r.idx].ty)
+      .map(r => [r.idx, r.s === s.active ? { ty: x } : { src: s.active, ty: x }])); return openMenu(); }
+    case 'seat': {
+      const j = +x;
+      if (seatPick < 0) seatPick = j; else if (seatPick === j) seatPick = -1;
+      else { const order = [...Array(n).keys()]; [order[seatPick], order[j]] = [order[j], order[seatPick]]; putGame(reseat(g, order)); seatPick = -1; renderPlay(); }
+      return openMenu();
+    }
+    case 'seatrot': putGame(reseat(g, [...Array(n).keys()].map(i => (i + n - 1) % n))); renderPlay(); return openMenu();
     case 'end': closeDialog(); return go('end');
     case 'home': closeDialog(); return go('home');
+    case 'quit': return openMenu('game', 'confirm');
     case 'abandon': closeDialog(); return abandon();
   }
 });
@@ -967,13 +1210,15 @@ function renderStats() {
     body = rows.length ? `<div class="tablewrap"><table class="t"><tr><th>Deck</th><th class="n">Table</th><th class="n">Forge</th><th class="n">Games</th><th class="n">Won</th></tr>
       ${rows.map(([id, x]) => { const d = deck(id); return `<tr><td><b>${esc(d?.title ?? id)}</b> ${pips(d?.colors)}<div class="muted small">${esc(pname(d ? ownerOf(d) : id.split('/')[0]))}</div></td><td class="n"><b>${Math.round(x.elo)}</b></td><td class="n">${d?.forgeElo ?? '—'}</td><td class="n">${x.games}</td><td class="n">${x.wins}</td></tr>`; }).join('')}</table></div>`
       : `<div class="muted">No deck results yet.</div>`;
+  } else if (statTab === 'tonight') {
+    body = tonightHtml();
   } else {
     body = games.length ? games.map(g => { const w = g.seats.filter(x => x.place === 1).map(x => pname(x.player));
       return `<div class="glass tap" data-go="game" data-id="${esc(g.id)}"><div class="row"><b class="grow">${g.voided ? '<span class="muted">(void)</span> ' : ''}${w.length ? '🏆 ' + esc(w.join(' & ')) : esc(g.winMethod || '')}</b><span class="muted small">${dateStr(g.startedAt)}</span></div>
         <div class="muted small">${g.seats.map(x => esc(pname(x.player))).join(' · ')} · ${esc(g.winMethod || '')} · ${g.turns} turns</div></div>`; }).join('')
       : `<div class="muted">No games yet.</div>`;
   }
-  return `${head('Stats & history')}<div class="tabs">${[['players', 'Players'], ['decks', 'Decks'], ['games', 'Games']].map(([k, l]) => `<button class="chip ${statTab === k ? 'on' : ''}" data-act="tab" data-v="${k}">${l}</button>`).join('')}</div>${body}`;
+  return `${head('Stats & history')}<div class="tabs">${[['players', 'Players'], ['decks', 'Decks'], ['tonight', 'Tonight'], ['games', 'Games']].map(([k, l]) => `<button class="chip ${statTab === k ? 'on' : ''}" data-act="tab" data-v="${k}">${l}</button>`).join('')}</div>${body}`;
 }
 ACT.tab = a => { statTab = a.dataset.v; render(); };
 
@@ -985,7 +1230,31 @@ function renderGameDetail() {
   <div class="muted">${g.voided ? '<b style="color:var(--bad)">Void, not counted.</b> ' : ''}${esc(g.winMethod || '')} · ${g.turns} turns · ${duration((g.endedAt || g.updatedAt) - g.startedAt)} · started ${clock(g.startedAt)}</div>
   ${order.map(([x]) => `<div class="glass"><div class="row" style="flex-wrap:nowrap"><b style="width:40px;font-size:20px;color:${x.place === 1 ? 'var(--gold)' : 'var(--muted)'}">${x.place === 1 ? '🏆' : x.place ? '#' + x.place : ''}</b>${portraitHtml(x.player, 44)}
     <div class="grow"><b>${esc(pname(x.player))}</b><div class="muted small">${esc(deck(x.deck)?.title ?? 'no deck')}${x.finalLife != null ? ` · life ${x.finalLife}` : ''}${x.outHow ? ` · out turn ${x.outTurn} (${x.outHow})` : ''}</div></div></div></div>`).join('')}
+  <div class="h2">Damage</div>${damageHtml(g, false)}${krSummary(g)}
   <div class="row"><button class="pill" data-act="rematch" data-id="${esc(g.id)}">Rematch</button><button class="pill sec" data-act="toggleVoid" data-id="${esc(g.id)}">${g.voided ? 'Count this game again' : 'Void (don\'t count)'}</button><button class="pill sec" data-act="showLog" data-id="${esc(g.id)}">Game log</button></div>`;
+}
+function krSummary(g) {
+  const names = g.seats.map(x => pname(x.player));
+  const lines = g.seats.map((_, i) => [i, krStats(g, i)]).filter(([, r]) => r.flips);
+  return lines.length ? `<div class="h2">Coin flips</div>${lines.map(([i, r]) => `<div class="small"><b>${esc(names[i])}</b>: ${r.casts} Krark casts · ${r.flips} flips · ${r.wins} won (${Math.round(r.wins * 100 / r.flips)}%) · ${r.copies} copies · back to hand ${r.returned}×</div>`).join('')}` : '';
+}
+/** Tonight: every game started in the last 16 hours, added up per player. */
+function tonightHtml() {
+  const since = now() - 16 * 3600e3, games = Object.values(S.games).filter(g => g.startedAt >= since && !(g.voided && g.winMethod === 'Abandoned' && !g.events.length)).sort((a, b) => a.startedAt - b.startedAt);
+  if (!games.length) return `<div class="muted">No games in the last 16 hours.</div>`;
+  const P = new Map(), get = id => P.get(id) || P.set(id, { games: 0, wins: 0, lost: 0, dealt: 0, cmd: 0, poison: 0, milled: 0, outs: 0, kills: 0, flips: 0, fwins: 0, ty: {} }).get(id);
+  for (const g of games) {
+    const { R } = damageReport(g);
+    g.seats.forEach((seat, i) => { const x = get(seat.player), r = R[i], k = krStats(g, i);
+      x.games++; if (seat.place === 1) x.wins++; x.lost += r.lost; x.dealt += r.dealt; x.cmd += r.cmd; x.poison += r.poison; x.milled += r.milled; x.flips += k.flips; x.fwins += k.wins;
+      for (const [t, v] of Object.entries(r.ty)) x.ty[t] = (x.ty[t] || 0) + v;
+      if (r.out) { x.outs++; if (r.out.by != null && g.seats[r.out.by]) get(g.seats[r.out.by].player).kills++; } });
+  }
+  const rows = [...P].sort((a, b) => b[1].dealt - a[1].dealt);
+  return `<div class="muted small">${games.length} game${games.length === 1 ? '' : 's'} since ${clock(games[0].startedAt)}. Damage only counts a source when it was tagged.</div>
+  <div class="tablewrap"><table class="t dmg"><tr><th>Player</th><th class="n">Won</th><th class="n">Lost</th><th class="n">Dealt</th><th class="n">⚔</th><th class="n">☠</th><th class="n">Milled</th><th class="n">KOs</th><th class="n">Flips</th></tr>
+  ${rows.map(([id, x]) => `<tr><td><div class="row" style="flex-wrap:nowrap">${portraitHtml(id, 26)}${esc(pname(id))}</div></td><td class="n">${x.wins}/${x.games}</td><td class="n">${x.lost}</td><td class="n">${x.dealt}</td><td class="n">${x.cmd}</td><td class="n">${x.poison}</td><td class="n">${x.milled}</td><td class="n">${x.kills}</td><td class="n">${x.flips ? `${x.fwins}/${x.flips}` : ''}</td></tr>`).join('')}</table></div>
+  ${rows.filter(([, x]) => x.lost).map(([id, x]) => `<div class="small"><b>${esc(pname(id))}</b> lost ${x.lost}: ${Object.entries(x.ty).filter(([, v]) => v).sort((a, b) => b[1] - a[1]).map(([t, v]) => `${t === '?' ? 'untagged' : dmgLabel(t).toLowerCase()} ${v}`).join(' · ')}</div>`).join('')}`;
 }
 ACT.rematch = a => { const g = S.games[a.dataset.id]; S.setupSeats = g.seats.map(x => ({ p: x.player, d: x.deck })); S.setupLife = g.startingLife; go('setup'); };
 ACT.toggleVoid = a => { const g = S.games[a.dataset.id]; putGame({ ...g, voided: !g.voided, updatedAt: now() }); render(); };
@@ -1002,7 +1271,7 @@ function renderSettings() {
     <div class="row"><button class="pill sec" data-act="exportFile">Save backup file</button><label class="pill sec" style="cursor:pointer">Load backup file<input type="file" accept=".json,application/json" id="importFile" hidden></label></div></div>
   <div class="glass"><div class="label">Home screen</div><p class="muted small">${isStandalone() ? 'Running as an installed app.' : 'Install it so it opens full screen and works offline.'}</p><button class="pill sec" data-act="install">How to add it to your home screen</button></div>
   <div class="glass"><div class="label">Android tablet</div><p class="muted small">There's also an Android app with the same games and Elo.</p><a class="pill sec" style="display:inline-block;text-decoration:none" href="../">Download page</a></div>
-  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261202-565068ec) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
+  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261205-1f790153) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
 }
 ACT.pullWeb = async a => { a.disabled = true; a.textContent = 'Pulling…'; try { toast(await pullWebsite(), 5000); } catch (e) { toast('Could not reach the website. Try again with signal.'); } render(); };
 ACT.exportFile = async () => {
