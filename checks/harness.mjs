@@ -1,4 +1,5 @@
-// Phone test harness for the Stromo Table web app. Serves the repo from disk through Playwright routing (no server).
+// Phone test harness for the Stromo Table web app. Serves app/ from disk at its live path /magic/table/app/ through Playwright routing (no server).
+// The deck list (/forge/rankings/decks.json) lives on stromoverse.com; set STROMOVERSE=path/to/stromoverse checkout to serve it too (optional).
 // Usage:  import { openApp } from './harness.mjs';
 //         const app = await openApp({ width: 667, height: 375 });   // landscape phone; 375x667 = upright (app turns itself sideways)
 //         await app.newGame(4);            // picks the first 4 players and starts
@@ -14,7 +15,10 @@ import { fileURLToPath } from 'node:url';
 // Playwright from the global install (npm i -g playwright); Chrome from CHROME or the usual Linux path.
 const { chromium } = createRequire(execSync('npm root -g').toString().trim() + '/')('playwright');
 import { readFile, mkdir } from 'node:fs/promises';
-const ROOT = fileURLToPath(new URL('../../../', import.meta.url)).replace(/\/$/, '');
+const ROOT = fileURLToPath(new URL('../', import.meta.url)).replace(/\/$/, '');
+const SITE = (process.env.STROMOVERSE || '').replace(/[\\/]$/, '');
+const APP = '/magic/table/app/';
+const onDisk = p => p.startsWith(APP) ? ROOT + '/app/' + p.slice(APP.length) : SITE ? SITE + p : null;
 const T = { js: 'text/javascript', css: 'text/css', html: 'text/html', json: 'application/json', webp: 'image/webp', png: 'image/png', webmanifest: 'application/manifest+json' };
 export async function openApp({ width = 667, height = 375, shotDir = '/tmp/stromo-table-shots' } = {}) {
   await mkdir(shotDir, { recursive: true });
@@ -23,7 +27,7 @@ export async function openApp({ width = 667, height = 375, shotDir = '/tmp/strom
   await ctx.route('**/*', async r => {
     const u = new URL(r.request().url()); if (u.host !== 'table.test') return r.abort();
     let p = decodeURIComponent(u.pathname); if (p.endsWith('/')) p += 'index.html';
-    try { await r.fulfill({ body: await readFile(ROOT + p), contentType: T[p.split('.').pop()] || 'application/octet-stream' }); } catch { await r.fulfill({ status: 404, body: '' }); }
+    try { const f = onDisk(p); if (!f) throw 0; await r.fulfill({ body: await readFile(f), contentType: T[p.split('.').pop()] || 'application/octet-stream' }); } catch { await r.fulfill({ status: 404, body: '' }); }
   });
   const p = await ctx.newPage(); const errors = [];
   p.on('pageerror', e => errors.push(e.message));

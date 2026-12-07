@@ -1,5 +1,5 @@
 // Plays one whole simulated Commander game on a landscape phone through the real gestures and checks the results.
-// Run: node magic/table/checks/sim_game.mjs        (needs: npm i -g playwright, and Chrome; set CHROME=path if elsewhere)
+// Run: node checks/sim_game.mjs        (needs: npm i -g playwright, and Chrome; set CHROME=path if elsewhere)
 // It also writes sample_game.json: that game, marked test:true, so loading it never counts toward Elo, stats or Tonight.
 import { openApp } from './harness.mjs';
 import { writeFile } from 'node:fs/promises';
