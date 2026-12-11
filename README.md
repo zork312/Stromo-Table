@@ -7,7 +7,8 @@ Commander life tracker web app for phones (installable, works offline). Live at
 
 - `app/` – the web app exactly as served: `index.html`, `app.js`, `app.css`, `sw.js`
   (service worker), `manifest.webmanifest`, icons, `data/library.json` and player art.
-- `checks/` – `sim_game.mjs` plays a whole simulated 4-player game on a landscape phone
+- `checks/` – `layout_check.mjs` checks the 5 and 6 player seat layouts, the tap zones and the hold-then-swipe rule
+  on an upright phone and a tablet. `sim_game.mjs` plays a whole simulated 4-player game on a landscape phone
   through the real gestures and checks the results. It also writes `sample_game.json`
   (marked `test:true`, so it never counts toward Elo, stats or Tonight).
 
@@ -19,6 +20,7 @@ and `magic/table/checks/`).
 ```
 npm i -g playwright        # and Chrome; set CHROME=path if it isn't /usr/bin/google-chrome
 node checks/sim_game.mjs
+node checks/layout_check.mjs
 ```
 
 The app reads the deck list from `/forge/rankings/decks.json` on stromoverse.com. The check

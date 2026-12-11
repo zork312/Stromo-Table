@@ -560,6 +560,7 @@ function renderSetup() {
   ${seats.length >= 2 ? `<div class="glass"><div class="row"><div class="label grow">Seats · clockwise ↻</div>
       <button class="pill sec small" data-act="seatRot">↻ Rotate</button><button class="pill sec small" data-act="seatShuffle">Shuffle</button></div>
     <div class="muted small">${setupPick >= 0 ? `Now tap where <b>${esc(pname(seats[setupPick].p))}</b> should sit.` : 'Tap two players to swap seats. This is how the screen will be laid out.'}</div>
+    ${seats.length >= 5 ? `<div class="row"><span class="muted small" style="font-weight:600">Table</span>${shapeChips(k => `data-act="shape" data-v="${k}"`)}</div>` : ''}
     ${seatMapHtml(seats.map(x => pname(x.p)), setupPick, i => `data-act="seatSwap" data-i="${i}"`)}</div>` : ''}
   ${spread != null ? `<div class="spread" style="color:${spread <= 60 ? 'var(--good)' : spread <= 150 ? 'var(--warn)' : 'var(--bad)'}">Spread: ${spread} Elo between the strongest and weakest deck</div>` : ''}
   <div class="footer-btn"><button class="pill block" style="font-size:21px;padding:16px" data-act="start" ${seats.length < 2 ? 'disabled' : ''}>${seats.length < 2 ? 'Pick at least 2 players' : 'Start game'}</button></div>`;
@@ -572,6 +573,7 @@ ACT.seatRot = () => { const L = S.setupSeats; if (L.length) L.unshift(L.pop()); 
 ACT.seatShuffle = () => { const L = S.setupSeats; for (let k = L.length - 1; k > 0; k--) { const r = rint(0, k); [L[k], L[r]] = [L[r], L[k]]; } setupPick = -1; const y = scrollY; render(); scrollTo(0, y); };
 ACT.togglePlayer = a => { setupPick = -1; const id = a.dataset.id, i = S.setupSeats.findIndex(x => x.p === id); if (i >= 0) S.setupSeats.splice(i, 1); else if (S.setupSeats.length < 6) S.setupSeats.push({ p: id, d: null }); else toast('Six players max.'); render(); };
 ACT.addGuest = () => askText('Guest player', 'Name', n => { const p = addPlayer(n); if (S.setupSeats.length < 6) S.setupSeats.push({ p: p.id, d: null }); closeDialog(); render(); });
+ACT.shape = a => { S.meta.shape = a.dataset.v; saveMeta(); const y = scrollY; render(); scrollTo(0, y); };
 ACT.life = a => { S.setupLife = +a.dataset.v; render(); };
 ACT.guide = a => { S.tableGuide = a.dataset.v === '1'; render(); };
 ACT.start = () => { if (S.setupSeats.length >= 2) startGame(); };
@@ -691,10 +693,34 @@ const lifeArt = (life, start, out) => out ? 'dying' : life > start ? 'epic' : li
 
 // Seats go clockwise around the phone: along the top row left to right, then back along the bottom row right to left
 // (upright: down the right column and back up the left). Turns follow seat numbers, so play goes clockwise.
+// 5 and 6 players: by default one wide seat at the end of the table (6: at both ends) around a 2×2 in the middle;
+// "Long sides" keeps everyone on the two long sides (3 + 2, 3 + 3). End seats (and, phone upright, side seats) are
+// turned to face their player: rot is the panel's turn in degrees, clockwise.
+// Cells: [seat, row, col, rowSpan, colSpan, rot]. cx/cy put the centre button where the middle seats meet.
+const tableShape = () => S.meta.shape || 'ends';
 function layout(n, portrait) {
-  if (portrait) return { 2: [[0], [1]], 3: [[0, 1], [2]], 4: [[0, 1], [3, 2]], 5: [[0, 1], [4, 2], [3]], 6: [[0, 1], [5, 2], [4, 3]] }[n] || [[0], [1]];
-  return { 2: [[0], [1]], 3: [[0, 1], [2]], 4: [[0, 1], [3, 2]], 5: [[0, 1, 2], [4, 3]], 6: [[0, 1, 2], [5, 4, 3]] }[n] || [[0], [1]];
+  const ends = tableShape() !== 'sides';
+  const L = (rows, cols, cells, cx = 50, cy = 50) => ({ rows, cols, cx, cy, cells: cells.map(([i, r, c, rs = 1, cs = 1, rot = 0]) => ({ i, r, c, rs, cs, rot })) });
+  if (portrait) {
+    if (n === 3) return L(2, 2, [[0, 0, 0], [1, 0, 1], [2, 1, 0, 1, 2]]);
+    if (n === 4) return L(2, 2, [[0, 0, 0, 1, 1, 90], [1, 0, 1, 1, 1, 270], [2, 1, 1, 1, 1, 270], [3, 1, 0, 1, 1, 90]]);
+    if (n === 5 && ends) return L(3, 2, [[0, 0, 0, 1, 2, 180], [1, 1, 1, 1, 1, 270], [2, 2, 1, 1, 1, 270], [3, 2, 0, 1, 1, 90], [4, 1, 0, 1, 1, 90]], 50, 66.67);
+    if (n === 5) return L(6, 2, [[0, 0, 1, 2, 1, 270], [1, 2, 1, 2, 1, 270], [2, 4, 1, 2, 1, 270], [3, 3, 0, 3, 1, 90], [4, 0, 0, 3, 1, 90]]);
+    if (n === 6 && ends) return L(4, 2, [[0, 0, 0, 1, 2, 180], [1, 1, 1, 1, 1, 270], [2, 2, 1, 1, 1, 270], [3, 3, 0, 1, 2], [4, 2, 0, 1, 1, 90], [5, 1, 0, 1, 1, 90]]);
+    if (n === 6) return L(3, 2, [[0, 0, 1, 1, 1, 270], [1, 1, 1, 1, 1, 270], [2, 2, 1, 1, 1, 270], [3, 2, 0, 1, 1, 90], [4, 1, 0, 1, 1, 90], [5, 0, 0, 1, 1, 90]]);
+    return L(2, 1, [[0, 0, 0], [1, 1, 0]]);
+  }
+  if (n === 3) return L(2, 2, [[0, 0, 0], [1, 0, 1], [2, 1, 0, 1, 2]]);
+  if (n === 4) return L(2, 2, [[0, 0, 0], [1, 0, 1], [2, 1, 1], [3, 1, 0]]);
+  if (n === 5 && ends) return L(2, 3, [[0, 0, 0, 2, 1, 90], [1, 0, 1], [2, 0, 2], [3, 1, 2], [4, 1, 1]], 66.67);
+  if (n === 5) return L(2, 6, [[0, 0, 0, 1, 2], [1, 0, 2, 1, 2], [2, 0, 4, 1, 2], [3, 1, 3, 1, 3], [4, 1, 0, 1, 3]]);
+  if (n === 6 && ends) return L(2, 4, [[0, 0, 0, 2, 1, 90], [1, 0, 1], [2, 0, 2], [3, 0, 3, 2, 1, 270], [4, 1, 2], [5, 1, 1]]);
+  if (n === 6) return L(2, 3, [[0, 0, 0], [1, 0, 1], [2, 0, 2], [3, 1, 2], [4, 1, 1], [5, 1, 0]]);
+  return L(2, 1, [[0, 0, 0], [1, 1, 0]]);
 }
+const SHAPES = [['ends', 'End seats + 2×2'], ['sides', 'Long sides only']];
+const shapeChips = attr => SHAPES.map(([k, l]) => `<button class="chip ${tableShape() === k ? 'on' : ''}" ${attr(k)}>${l}</button>`).join('');
+const cellStyle = c => `grid-row:${c.r + 1}/span ${c.rs};grid-column:${c.c + 1}/span ${c.cs}`;
 // Landscape by default: with the phone upright (or rotation locked), the play screen is turned sideways in CSS.
 const orientPref = () => S.meta.orient || 'landscape';
 const wantRot = () => S.screen === 'play' && !!live() && orientPref() === 'landscape' && innerHeight > innerWidth;
@@ -713,18 +739,17 @@ function renderPlay() {
   document.documentElement.style.overflow = 'hidden';
   const rot = applyRot(); tryLockLandscape();
   const portrait = !rot && innerHeight > innerWidth; renderPlay.portrait = portrait; renderPlay.rot = rot;
-  const rows = layout(n, portrait);
+  const L = layout(n, portrait);
   const flip = !!S.meta.faceAcross;
-  const half = Math.ceil(rows.length / 2);
-  let html = `<div class="play" id="play" style="grid-template-rows:repeat(${rows.length},1fr)">`;
-  rows.forEach((row, ri) => {
-    html += `<div style="display:grid;gap:6px;grid-template-columns:repeat(${row.length},1fr);min-height:0">`;
-    for (const i of row) html += panelHtml(g, i, flip && rows.length > 1 && ri < half);
-    html += `</div>`;
-  });
+  // "Top row faces across": seats in the top row that aren't already turned for an end or a side face the other way.
+  let html = `<div class="play" id="play" style="grid-template-rows:repeat(${L.rows},minmax(0,1fr));grid-template-columns:repeat(${L.cols},minmax(0,1fr))">`;
+  for (const c of L.cells) {
+    const rot = c.rot || (flip && L.rows > 1 && c.r === 0 && c.rs < L.rows ? 180 : 0);
+    html += `<div class="slot" style="${cellStyle(c)}">${panelHtml(g, c.i, rot)}</div>`;
+  }
   // One column of wide panels (phone upright): the centre button moves to the left edge, off the names and numbers.
-  const cx = portrait && rows.every(r => r.length === 1) ? `calc(var(--sal) + 52px)` : '50%';
-  html += `</div><button class="center" id="center" style="--cx:${cx}" aria-label="Table menu"><small>TURN ↻</small><b id="turnNo">1</b></button><div id="quickHost"></div>`;
+  const cx = L.cols === 1 ? `calc(var(--sal) + 60px)` : L.cx + '%';
+  html += `</div><button class="center" id="center" style="--cx:${cx};--cy:${L.cy}%" aria-label="Table menu"><small>TURN ↻</small><b id="turnNo">1</b></button><div id="quickHost"></div>`;
   $('#app').innerHTML = html;
   panelState = [];
   g.seats.forEach((_, i) => bindPanel(i));
@@ -753,12 +778,12 @@ function bindCenter(c) {
 }
 const mmss = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${pad2(s % 60)}`; };
 
-function panelHtml(g, i, flip) {
+function panelHtml(g, i, rot = 0) {
   const seat = g.seats[i], p = player(seat.player), d = deck(seat.deck);
   const tint = d?.colors ? MANA_COLOR[d.colors[0]] : '#9D6BD6';
   const sparks = Array.from({ length: 22 }, (_, k) => `<i style="left:${(k * 37 + 11) % 100}%;animation-duration:${4 + (k * 7) % 6}s;animation-delay:-${(k * 1.3) % 6}s"></i>`).join('');
   const bubbles = Array.from({ length: 24 }, (_, k) => { const s = 6 + (k * 5) % 12; return `<i style="left:${(k * 29 + 7) % 100}%;width:${s}px;height:${s}px;animation-duration:${6 + (k * 3) % 7}s;animation-delay:-${(k * 1.7) % 7}s"></i>`; }).join('');
-  return `<div class="panel ${flip ? 'flip' : ''}" id="p${i}" style="--tint:${tint}">
+  return `<div class="panel ${rot === 180 ? 'flip' : rot ? 'turned' : ''}" id="p${i}" data-rot="${rot}" style="--tint:${tint};--rot:${rot}deg">
     ${p?.art ? `<img class="art" data-state="normal" src="${artUrl(p, 'normal')}" alt="">` : ''}
     <div class="shade"></div>
     <div class="fx haze"></div><div class="fx bubbles">${bubbles}</div>
@@ -774,29 +799,50 @@ function panelHtml(g, i, flip) {
     <div class="swipehint"></div><div class="lifebox"><div class="life" data-life="${i}">40</div><div class="bubble"></div><button class="tagbtn" data-tag="${i}" hidden>Who? 🏷</button></div>
     <div class="who">${p?.art ? '' : portraitHtml(seat.player, 38)}<div class="names"><b>${esc(pname(seat.player))}</b>${d ? `<span>${esc(d.title)}</span>` : ''}</div>
       <button class="mini" data-mana="${i}">Mana</button><button class="mini" data-more="${i}" aria-label="Counters">•••</button></div>
-    <div class="chips"><div class="c"></div><div class="turnrow" hidden><span class="timer"></span><span class="yourturn">▸ turn</span></div></div>
+    <div class="chips"><div class="cmds"></div><div class="c"></div><div class="turnrow" hidden><span class="timer"></span><span class="yourturn">▸ turn</span></div></div>
     <div class="outcover"><b>OUT</b><span class="outwhy"></span><small>Mistake? Tap the centre button, then Undo.</small></div>
   </div>`;
 }
 
 /** Tap = one step (on release); hold = repeat, 1 a step for the first second, then 5, then 10 (40 → 100+ in a couple of seconds).
- *  Drag off the spot instead = a damage gesture from this player (see dragStart). */
+ *  Drag off the spot instead = a damage gesture from this player (see dragStart).
+ *  Taps and holds only count in the life zone: not in the strip along the top of the panel (names, Mana, •••) and not
+ *  in a ring around the centre button. A drag or pull can start anywhere. A hold that turns into a drag within its
+ *  first steps gives its change back, so resting a finger before a swipe never costs a life. */
+const HOLD_MS = 500, HOLD_SLOP = 12, HOLD_UNDO = 5, TOP_BAND = .2, CENTER_CLEAR = 30;
+function tapZone(seat, x, y) {
+  const c = $('#center')?.getBoundingClientRect();
+  if (c && Math.hypot(x - (c.left + c.width / 2), y - (c.top + c.height / 2)) < c.width / 2 + CENTER_CLEAR) return false;
+  const el = $('#p' + seat), r = el?.getBoundingClientRect(); if (!r || !r.width) return true;
+  const fx = (x - r.left) / r.width, fy = (y - r.top) / r.height;
+  const turn = ((renderPlay.rot ? 90 : 0) + (+el.dataset.rot || 0)) % 360;   // how far the panel's content is turned on the screen
+  const fromTop = { 0: fy, 90: 1 - fx, 180: 1 - fy, 270: fx }[turn];
+  return fromTop >= TOP_BAND;
+}
 function holdRepeat(el, step, seat) {
   el.addEventListener('pointerdown', e => {
     if (e.button > 0) return;
     e.preventDefault(); try { el.setPointerCapture(e.pointerId); } catch { }
-    const x0 = e.clientX, y0 = e.clientY; let n = 0, h, held = false, drag = null;
-    const tick = () => { if (!held) { held = true; step(1); } step(n < 10 ? 1 : n < 20 ? 5 : 10); n++; h = setTimeout(tick, n < 10 ? 150 : 170); };
-    h = setTimeout(tick, 420);
+    const x0 = e.clientX, y0 = e.clientY, zone = tapZone(seat, x0, y0);
+    let n = 0, h, held = false, drag = null, sum = 0, far = 0;
+    const go = k => { sum += k; step(k); };
+    const tick = () => { if (!held) { held = true; go(1); } go(n < 10 ? 1 : n < 20 ? 5 : 10); n++; h = setTimeout(tick, n < 10 ? 150 : 170); };
+    if (zone) h = setTimeout(tick, HOLD_MS);
     const move = ev => {
-      if (held) return;
-      if (!drag && Math.hypot(ev.clientX - x0, ev.clientY - y0) > DRAG_PX) { clearTimeout(h); drag = dragStart(seat, x0, y0); }
+      const dist = Math.hypot(ev.clientX - x0, ev.clientY - y0); far = Math.max(far, dist);
+      if (!drag && !held && dist > HOLD_SLOP) clearTimeout(h);   // moving means it isn't a hold
+      if (!drag && held) {
+        if (dist <= DRAG_PX + 8 || Math.abs(sum) > HOLD_UNDO) return;
+        clearTimeout(h); step(-sum); sum = 0; held = false;        // rested, then swiped: take the hold back, it's a drag
+        drag = dragStart(seat, x0, y0);
+      }
+      if (!drag && dist > DRAG_PX) { clearTimeout(h); drag = dragStart(seat, x0, y0); }
       if (drag) dragMove(drag, ev.clientX, ev.clientY);
     };
     const stop = ev => {
       clearTimeout(h);
       for (const t of ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture']) el.removeEventListener(t, t === 'pointermove' ? move : stop);
-      if (drag) dragEnd(drag, ev.type === 'pointerup'); else if (!held && ev.type === 'pointerup') step(1);
+      if (drag) dragEnd(drag, ev.type === 'pointerup'); else if (!held && zone && far <= DRAG_PX && ev.type === 'pointerup') step(1);
     };
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', stop); el.addEventListener('pointercancel', stop); el.addEventListener('lostpointercapture', stop);
   });
@@ -817,9 +863,10 @@ function panelAt(x, y, edge = 0) {
   if (edge) { const ok = [[edge, 0], [-edge, 0], [0, edge], [0, -edge]].every(([dx, dy]) => document.elementFromPoint(x + dx, y + dy)?.closest('.panel') === p); if (!ok) return -1; }
   return +p.id.slice(1);
 }
+const pullAxes = rot => ({ 90: [[1, 0], [0, 1]], 180: [[0, 1], [-1, 0]], 270: [[-1, 0], [0, -1]] }[rot] || [[0, -1], [1, 0]]);
 function dragStart(src, x, y) {
   const play = $('#play'); play.insertAdjacentHTML('beforeend', `<svg class="dragline"><polyline points=""/></svg>`);
-  return { src, pts: [toLocal(x, y)], targets: [], left: false, circle: false, pull: 0, flip: $('#p' + src).classList.contains('flip'), line: play.querySelector('.dragline polyline') };
+  return { src, pts: [toLocal(x, y)], targets: [], left: false, circle: false, pull: 0, rot: +$('#p' + src).dataset.rot || 0, line: play.querySelector('.dragline polyline') };
 }
 function pullHint(d, show) {
   const h = $('#p' + d.src + ' .swipehint'); if (!h) return;
@@ -830,7 +877,9 @@ function dragMove(d, x, y) {
   const i = panelAt(x, y, EDGE_PX);
   if (!d.left && i >= 0 && i !== d.src) { d.left = true; d.pull = 0; pullHint(d, false); $('#p' + d.src).classList.add('dragsrc'); }
   if (!d.left) {
-    let dy = d.pts[0][1] - lp[1], dx = lp[0] - d.pts[0][0]; if (d.flip) dy = -dy;
+    // "Up" is up for the player the panel faces (a turned end seat pulls towards the middle of the table).
+    const [up, side] = pullAxes(d.rot), mx = lp[0] - d.pts[0][0], my = lp[1] - d.pts[0][1];
+    const dy = mx * up[0] + my * up[1], dx = mx * side[0] + my * side[1];
     d.pull = Math.abs(dy) >= PULL_MIN && Math.abs(dy) > Math.abs(dx) ? Math.sign(dy) * 10 * (1 + Math.floor((Math.abs(dy) - PULL_MIN) / PULL_STEP)) : 0;
     pullHint(d, true); return;
   }
@@ -966,12 +1015,14 @@ function refreshPlay() {
     if (s.monarch === i) placeCrown(i);
     // chips
     const chips = [];
-    if (st.poison > 0) chips.push(`☠ ${st.poison}/10`); if (worstCmd > 0) chips.push(`⚔ ${worstCmd}/21`);
+    if (st.poison > 0) chips.push(`☠ ${st.poison}/10`); 
     if (s.initiative === i) chips.push('🗝 Initiative'); if (st.blessing) chips.push('🏙 Blessing');
     for (const [k, , short] of COUNTERS) { const v = st.counters[k] || 0; if (v > 0) chips.push(k === 'tax' ? `Tax +${v * 2}` : `${short} ${v}`); }
     const pool = [...MANA].map((c, m) => st.mana[m] > 0 ? `${c}${st.mana[m]}` : '').filter(Boolean).join(' ');
     if (pool) chips.push('Mana ' + pool); if (active && s.storm > 0) chips.push(`Storm ${s.storm}`);
     el.querySelector('.chips .c').textContent = chips.join('   ');
+    // Commander damage from each opponent (and each partner), biggest first, in that opponent's colour.
+    const cm = cmdHtml(g, st, names); const cb = el.querySelector('.cmds'); if (cb.dataset.h !== cm) { cb.dataset.h = cm; cb.innerHTML = cm; }
     const tr = el.querySelector('.turnrow'); tr.hidden = !(active && !isOver(s));
     if (active) el.querySelector('.timer').textContent = mmss(now() - s.turnStartedAt);
     const li = lastLossIdx(g, i), le = g.events[li];
@@ -997,6 +1048,15 @@ function refreshPlay() {
 ACT.keepPlaying = () => { overPrompt = false; closeDialog(); };
 ACT.toEnd = () => { closeDialog(); go('end'); };
 
+const shortName = n => { const w = String(n).trim().split(/\s+/)[0] || '?'; return w.length > 7 ? w.slice(0, 6) + '…' : w; };
+function cmdHtml(g, st, names) {
+  const list = Object.entries(st.cmd).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]); if (!list.length) return '';
+  return `<span class="cmico" aria-hidden="true">⚔</span>` + list.map(([v, dmg], k) => {
+    const j = Math.floor(v / 2), d = deck(g.seats[j]?.deck), col = d?.colors ? MANA_COLOR[d.colors[0]] : '#9D6BD6';
+    const cmdr = d?.commanders?.[v % 2], title = `${dmg}/21 commander damage from ${names[j] ?? '?'}${cmdr ? ` (${cmdr})` : ''}`;
+    return `<span class="cm${k === 0 && list.length > 1 ? ' top' : ''}${dmg >= 15 ? ' hot' : ''}" style="--c:${col}" title="${esc(title)}"><i></i>${esc(shortName(names[j] ?? '?'))}${v % 2 ? '²' : ''} <b>${dmg}</b></span>`;
+  }).join('');
+}
 function swapArt(img, src) {
   const pre = new Image(); pre.onload = () => { img.style.opacity = '0'; setTimeout(() => { img.src = src; img.style.opacity = ''; }, 250); }; pre.src = src;
 }
@@ -1225,9 +1285,9 @@ const tkEach = (base, c) => c.manu > 0 && MANU_TYPES.includes(TK.type) ? tkTotal
 
 // ------------------------------------------------------------------ seat map (setup and mid-game)
 function seatMapHtml(names, pick, attr) {
-  const rows = layout(names.length, false);
-  return `<div class="seatmap">${rows.map(r => `<div class="smrow" style="grid-template-columns:repeat(${r.length},1fr)">${r.map(i =>
-    `<button class="smseat ${pick === i ? 'on' : ''}" ${attr(i)}><b>${i + 1}</b><span class="ellipsis">${esc(names[i])}</span></button>`).join('')}</div>`).join('')}<div class="smarrow" aria-hidden="true">↻</div></div>`;
+  const L = layout(names.length, false);
+  return `<div class="seatmap" style="grid-template-rows:repeat(${L.rows},minmax(44px,1fr));grid-template-columns:repeat(${L.cols},minmax(0,1fr))">${L.cells.map(c =>
+    `<button class="smseat ${pick === c.i ? 'on' : ''} ${c.rot === 90 || c.rot === 270 ? 'end' : ''}" style="${cellStyle(c)}" ${attr(c.i)}><b>${c.i + 1}</b><span class="ellipsis">${esc(names[c.i])}</span></button>`).join('')}<div class="smarrow" style="left:${L.cx}%" aria-hidden="true">↻</div></div>`;
 }
 
 // ------------------------------------------------------------------ table menu (centre button): tabs down the side
@@ -1298,19 +1358,20 @@ const MENU_VIEWS = {
     <div class="label">Dice</div><div class="row"><button class="pill sec small" data-m="d20">d20</button><button class="pill sec small" data-m="d6">d6</button><button class="pill sec small" data-m="coin">Coin</button><button class="pill sec small" data-m="first">Random first player</button></div>
     <div class="label">Screen</div><div class="row"><button class="chip ${orientPref() === 'landscape' ? 'on' : ''}" data-m="orient:landscape">Always landscape</button><button class="chip ${orientPref() === 'auto' ? 'on' : ''}" data-m="orient:auto">Follow the phone</button>
       <button class="chip ${S.meta.faceAcross ? 'on' : ''}" data-m="flip">Top row faces across</button></div>
-    <div class="label">Gestures</div><div class="muted small">Pull up or down inside a panel for ±10 (further = more). Drag from a player onto others to deal damage; around and back to them hits everyone. Shake the phone hard to restart.</div>
+    <div class="label">Gestures</div><div class="muted small">Tap around the big number for ±1 (not in the name strip or next to this button). Pull up or down inside a panel for ±10 (further = more). Drag from a player onto others to deal damage; around and back to them hits everyone. Shake the phone hard to restart.</div>
     <div class="row"><button class="chip ${shakeOn() ? 'on' : ''}" data-m="shake">Shake to restart</button></div>`;
   },
   seats(g, s, names) {
     return `<div class="muted small">Turns go clockwise in seat order. Tap two players to swap seats.${seatPick >= 0 ? ` <b style="color:var(--cyan)">Now tap where ${esc(names[seatPick])} should sit.</b>` : ''}</div>
     ${seatMapHtml(names, seatPick, i => `data-m="seat:${i}"`)}
+    ${names.length >= 5 ? `<div class="row"><span class="muted small" style="font-weight:600">${names.length} players</span>${shapeChips(k => `data-m="shape:${k}"`)}</div>` : ''}
     <div class="row"><button class="pill sec small" data-m="seatrot">↻ Everyone moves one seat</button><span class="muted small">Life, counters and the log move with each player.</span></div>`;
   },
   help() {
     const row = (g, what) => `<div class="gest"><b>${g}</b><span>${what}</span></div>`;
     return `<div class="label">Life (on a player's panel)</div>
-    ${row('Tap left / right half', '−1 / +1 when you lift your finger')}
-    ${row('Hold still', 'keeps going: 1s, then 5s, then 10s')}
+    ${row('Tap left / right half', '−1 / +1 when you lift your finger. Taps count around the big number, not in the name strip along the top or right next to the centre button')}
+    ${row('Hold still', 'keeps going: 1s, then 5s, then 10s. Rest a finger and then swipe: the hold is taken back and it is a drag')}
     ${row('Pull up / down', '±10, more the further you pull. The number shows before you let go; sideways or short moves do nothing')}
     ${row('••• then ⌨', 'keypad: add, subtract or set an exact life total')}
     <div class="label">Damage</div>
@@ -1364,6 +1425,7 @@ document.addEventListener('click', e => {
     case 'storm+': event('storm', -1, 1); return openMenu();
     case 'flip': S.meta.faceAcross = !S.meta.faceAcross; saveMeta(); renderPlay(); return openMenu();
     case 'shake': toggleShake().then(() => openMenu()); return;
+    case 'shape': S.meta.shape = x; saveMeta(); renderPlay(); return openMenu();
     case 'orient': S.meta.orient = x; saveMeta(); renderPlay(); return openMenu();
     case 'kr': {
       const i = Math.min(KR.seat, n - 1), c = krCfg(g.seats[i].player);
@@ -1518,7 +1580,7 @@ function renderSettings() {
     <div class="row"><button class="pill sec" data-act="exportFile">Save backup file</button><label class="pill sec" style="cursor:pointer">Load backup file<input type="file" accept=".json,application/json" id="importFile" hidden></label></div></div>
   <div class="glass"><div class="label">Home screen</div><p class="muted small">${isStandalone() ? 'Running as an installed app.' : 'Install it so it opens full screen and works offline.'}</p><button class="pill sec" data-act="install">How to add it to your home screen</button></div>
   <div class="glass"><div class="label">Android tablet</div><p class="muted small">There's also an Android app with the same games and Elo.</p><a class="pill sec" style="display:inline-block;text-decoration:none" href="../">Download page</a></div>
-  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261205-f7df3e34) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
+  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261211-9940f192) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
 }
 ACT.pullWeb = async a => { a.disabled = true; a.textContent = 'Pulling…'; try { toast(await pullWebsite(), 5000); } catch (e) { toast('Could not reach the website. Try again with signal.'); } render(); };
 ACT.exportFile = async () => {
