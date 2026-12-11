@@ -100,7 +100,7 @@ input { font: inherit; }
 .panel.active.low .frame, .panel.active.high .frame { border-color: var(--cyan); }
 .halves { position: absolute; inset: 0; display: flex; z-index: 2; }
 .halves div { flex: 1; }
-.halves .minus::after, .halves .plus::after { position: absolute; top: 58%; translate: 0 -50%; font-size: clamp(20px, 9cqmin, 34px); font-weight: 800; color: rgba(247,240,252,.34); text-shadow: 0 2px 8px #000; pointer-events: none; }
+.halves .minus::after, .halves .plus::after { position: absolute; top: 58%; translate: 0 -50%; font-size: clamp(26px, 12cqmin, 48px); font-weight: 900; color: rgba(247,240,252,.6); text-shadow: 0 2px 8px #000; pointer-events: none; }
 .halves .minus::after { content: "−"; left: 12px; } .halves .plus::after { content: "+"; right: 12px; }
 @container (max-height: 180px) { .halves .minus::after, .halves .plus::after { display: none; } }
 
@@ -334,10 +334,10 @@ html.rot #toast { left: auto; right: 10px; top: 50%; transform: translateY(-50%)
 .chips .cmds { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; align-items: center; margin-bottom: 3px; }
 .chips .cmds:empty { display: none; }
 .cmico { color: var(--gold); font-size: clamp(11px, 4.5cqmin, 15px); text-shadow: 0 2px 8px #000; }
-.cm { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px 1px 5px; border-radius: 999px; background: rgba(11,10,38,.62); border: 1px solid rgba(247,240,252,.18);
-      font-size: clamp(10px, 4.2cqmin, 14px); font-weight: 600; color: rgba(247,240,252,.82); white-space: nowrap; }
+.cm { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px 1px 6px; border-radius: 999px; background: rgba(11,10,38,.72); border: 1px solid rgba(247,240,252,.22);
+      font-size: clamp(12px, 5.5cqmin, 20px); font-weight: 600; color: rgba(247,240,252,.82); white-space: nowrap; }
 .cm i { width: .7em; height: .7em; border-radius: 50%; background: var(--c); flex: none; }
-.cm b { font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
+.cm small { font-size: .72em; opacity: .8; } .cm b { font-size: 1.15em; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
 .cm.top { border-color: rgba(255,217,138,.55); } .cm.top b { color: var(--gold); }
 .cm.hot { border-color: var(--bad); } .cm.hot b { color: var(--hot); }
 .smseat.end { flex-direction: column; justify-content: center; }
@@ -346,3 +346,5 @@ html.rot #toast { left: auto; right: 10px; top: 50%; transform: translateY(-50%)
 .chips.tight .cm:not(:first-of-type) { display: none; }
 @container (max-height: 170px) { .manabar { gap: 3px; padding: 4px 5px; } .mana { width: 30px; height: 30px; font-size: 13px; } }
 .manabar.tiny { gap: 2px; padding: 3px 4px; } .manabar.tiny .mana { width: 25px; height: 25px; font-size: 11px; }
+.panel.out .life { opacity: .12; }
+@container (max-width: 300px) { .mini[data-mana] { display: none; } }

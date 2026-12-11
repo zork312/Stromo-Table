@@ -1,8 +1,8 @@
 /* Stromo Table service worker: keeps the app and its art on the device so it works with no signal.
- * 20261211-9940f192 changes with every build (tools/build_webapp.py); a new build installs in the background and the page
+ * 20261211-2be6c9b4 changes with every build (tools/build_webapp.py); a new build installs in the background and the page
  * offers "Update" (never in the middle of a game).
  */
-const CACHE = 'stromo-table-20261211-9940f192';
+const CACHE = 'stromo-table-20261211-2be6c9b4';
 const PRECACHE = [
  "./",
  "index.html",

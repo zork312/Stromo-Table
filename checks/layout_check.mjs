@@ -40,6 +40,12 @@ for (const [w, h, label] of [[412, 891, 'phone upright'], [1180, 820, 'tablet']]
   ok((await st()).life.join() === before.join(), `${label}: resting a finger before a swipe gives the hold back (no life change)`);
   ok(await p.locator('.pad').count() === 1 && /−1 to 2 players/.test(await p.locator('[data-pad-act="go"]').innerText()), `${label}: ...and the swipe still hits both players`);
   await p.click('[data-pad-act="cancel"]');
+  // a long rest (1.5 s, the hold already at +9 or so) and then a swipe: still all taken back, still a drag
+  await p.mouse.move(sx, sy); await p.mouse.down(); await p.waitForTimeout(1500);
+  for (const i of [2, 3]) { await p.mouse.move(...mid(pb[i]), { steps: 10 }); }
+  await p.mouse.up(); await p.waitForTimeout(200);
+  ok((await st()).life.join() === before.join() && await p.locator('.pad').count() === 1, `${label}: a 1.5 s rest before a swipe is also taken back, and the swipe still counts`);
+  await p.click('[data-pad-act="cancel"]');
   // a real hold still repeats
   await p.mouse.move(sx, sy); await p.mouse.down(); await p.waitForTimeout(1300); await p.mouse.up(); await p.waitForTimeout(100);
   ok((await st()).life[1] > before[1] + 3, `${label}: holding still keeps adding`);
@@ -55,6 +61,16 @@ for (const [w, h, label] of [[412, 891, 'phone upright'], [1180, 820, 'tablet']]
   await p.evaluate(() => { event('cmd', 2, 6, 0); event('cmd', 2, 4, 6); }); await p.waitForTimeout(100);
   const pills = await p.locator('#p2 .cm').allInnerTexts();
   ok(pills.length === 2 && /6\s*$/.test(pills[0]) && /4\s*$/.test(pills[1]), `${label}: commander damage pills per opponent, biggest first (${pills.join(' | ').replace(/\s+/g, ' ')})`);
+  // a tap on a commander pill is not a life tap
+  const before2 = (await st()).life[2]; await p.mouse.click(...mid(await box('#p2 .cm'))); await p.waitForTimeout(80);
+  ok((await st()).life[2] === before2, `${label}: tapping a commander pill doesn't change life`);
+  // relaxed double-tap on the centre button (120 ms presses, 220 ms apart) = next turn; a third tap opens nothing
+  const t0 = (await st()).turn;
+  for (const k of [0, 1, 2]) { await p.mouse.move(cx, cy); await p.mouse.down(); await p.waitForTimeout(120); await p.mouse.up(); await p.waitForTimeout(k < 2 ? 220 : 700); }
+  ok((await st()).turn === t0 + 1 && !(await p.locator('.sheet').count()), `${label}: slow double-tap = next turn, and a third tap doesn't open the menu`);
+  await p.mouse.click(cx, cy); await p.waitForTimeout(600);
+  ok(await p.locator('.sheet').count() === 1, `${label}: a single tap still opens the menu`);
+  await p.click('.sheet [data-act="closeDialog"]');
   await app.shot(`layout-${w}x${h}-5`);
   // 6 players, then the long-sides shape
   ok(app.errors.length === 0, `${label} 5 players: no page errors` + (app.errors.length ? ': ' + app.errors.join(' | ') : ''));

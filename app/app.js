@@ -520,10 +520,10 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.inst
 window.addEventListener('appinstalled', () => { S.installEvt = null; S.meta.installDismissed = true; saveMeta(); });
 
 // ------------------------------------------------------------------ dialogs
-function dialog(html) { $('#overlay').innerHTML = `<div class="dim" data-act="dimClose"><div class="dialog" role="dialog" aria-modal="true">${html}</div></div>`; }
+function dialog(html) { dialog.t = now(); $('#overlay').innerHTML = `<div class="dim" data-act="dimClose"><div class="dialog" role="dialog" aria-modal="true">${html}</div></div>`; }
 function closeDialog() { const had = !!$('#overlay').innerHTML; $('#overlay').innerHTML = ''; if (had && S.screen === 'play' && live()) refreshPlay(); }
 ACT.closeDialog = closeDialog;
-ACT.dimClose = (a, e) => { if (e.target === a) closeDialog(); };
+ACT.dimClose = (a, e) => { if (e.target === a && now() - (dialog.t || 0) > 450) closeDialog(); };   // not a tap that lands as the dialog opens
 function closeOverlay() { closeDialog(); for (const p of document.querySelectorAll('.inpanel,.manabar')) p.remove(); quickOpen = false; refreshPlay(); }
 function askText(title, placeholder, onOk, extra = '') {
   dialog(`<h2>${esc(title)}</h2><input class="field" id="askIn" placeholder="${esc(placeholder)}" maxlength="40" autocomplete="off">${extra}
@@ -760,7 +760,7 @@ function renderPlay() {
 }
 // Centre button: tap = table menu, double-tap = next turn, hold = undo the last change (says what it undid).
 function bindCenter(c) {
-  let h = null, held = false, tapT = 0, single = null;
+  let h = null, held = false, single = null;
   c.addEventListener('pointerdown', e => { e.preventDefault(); held = false; clearTimeout(h); h = setTimeout(() => {
     held = true; const g = live(), last = g?.events.at(-1);
     if (!last) { toast('Nothing to undo.'); return; }
@@ -768,11 +768,15 @@ function bindCenter(c) {
   }, 800); });
   const cancel = () => clearTimeout(h);
   c.addEventListener('pointerleave', cancel); c.addEventListener('pointercancel', cancel);
+  // Double-tap = the second press comes within 400 ms of the first release (however long each press is).
+  // Taps right after a double-tap are ignored, so a habit third tap doesn't open the menu over the table.
+  let lastUp = 0, quietUntil = 0, second = false, quiet = false;
+  c.addEventListener('pointerdown', () => { const t = now(); quiet = t < quietUntil; second = !quiet && t - lastUp < 400 && !!single; }, true);
   c.addEventListener('pointerup', () => {
     clearTimeout(h); if (held) return;
-    const t = now();
-    if (t - tapT < 300) { clearTimeout(single); tapT = 0; event('turn'); const s = replay(live()); toast(`Next turn: ${pname(live().seats[s.active].player)}`, 1500); return; }
-    tapT = t; single = setTimeout(() => openMenu('turn'), 300);
+    const t = now(); if (quiet) return;
+    if (second) { clearTimeout(single); single = null; lastUp = 0; quietUntil = t + 350; event('turn'); const s = replay(live()); toast(`Next turn: ${pname(live().seats[s.active].player)}`, 1500); return; }
+    lastUp = t; clearTimeout(single); single = setTimeout(() => { single = null; openMenu('turn'); }, 400);
   });
   c.addEventListener('contextmenu', e => e.preventDefault());
 }
@@ -807,13 +811,15 @@ function panelHtml(g, i, rot = 0) {
 /** Tap = one step (on release); hold = repeat, 1 a step for the first second, then 5, then 10 (40 → 100+ in a couple of seconds).
  *  Drag off the spot instead = a damage gesture from this player (see dragStart).
  *  Taps and holds only count in the life zone: not in the strip along the top of the panel (names, Mana, •••) and not
- *  in a ring around the centre button. A drag or pull can start anywhere. A hold that turns into a drag within its
- *  first steps gives its change back, so resting a finger before a swipe never costs a life. */
-const HOLD_MS = 500, HOLD_SLOP = 12, HOLD_UNDO = 5, TOP_BAND = .2, CENTER_CLEAR = 30;
+ *  in a ring around the centre button. A drag or pull can start anywhere. A hold that turns into a drag gives its
+ *  change back (however long it ran), so resting a finger before a swipe never costs a life. */
+const HOLD_MS = 500, HOLD_SLOP = 12, TOP_BAND = .2, CENTER_CLEAR = 30;
 function tapZone(seat, x, y) {
   const c = $('#center')?.getBoundingClientRect();
   if (c && Math.hypot(x - (c.left + c.width / 2), y - (c.top + c.height / 2)) < c.width / 2 + CENTER_CLEAR) return false;
   const el = $('#p' + seat), r = el?.getBoundingClientRect(); if (!r || !r.width) return true;
+  for (const e of el.querySelectorAll('.chips .cmds, .chips .c')) { const b = e.getBoundingClientRect();   // the commander pills and chips aren't life buttons
+    if (b.width && e.textContent.trim() && x >= b.left - 6 && x <= b.right + 6 && y >= b.top - 6 && y <= b.bottom + 6) return false; }
   const fx = (x - r.left) / r.width, fy = (y - r.top) / r.height;
   const turn = ((renderPlay.rot ? 90 : 0) + (+el.dataset.rot || 0)) % 360;   // how far the panel's content is turned on the screen
   const fromTop = { 0: fy, 90: 1 - fx, 180: 1 - fy, 270: fx }[turn];
@@ -832,7 +838,7 @@ function holdRepeat(el, step, seat) {
       const dist = Math.hypot(ev.clientX - x0, ev.clientY - y0); far = Math.max(far, dist);
       if (!drag && !held && dist > HOLD_SLOP) clearTimeout(h);   // moving means it isn't a hold
       if (!drag && held) {
-        if (dist <= DRAG_PX + 8 || Math.abs(sum) > HOLD_UNDO) return;
+        if (dist <= DRAG_PX + 8) return;
         clearTimeout(h); step(-sum); sum = 0; held = false;        // rested, then swiped: take the hold back, it's a drag
         drag = dragStart(seat, x0, y0);
       }
@@ -1049,13 +1055,17 @@ function refreshPlay() {
 ACT.keepPlaying = () => { overPrompt = false; closeDialog(); };
 ACT.toEnd = () => { closeDialog(); go('end'); };
 
-const shortName = n => { const w = String(n).trim().split(/\s+/)[0] || '?'; return w.length > 7 ? w.slice(0, 6) + '…' : w; };
+// Pill names: the first name, unless two players share it ("Alex" and "Alex P" stay "Alex" and "Alex P"); long ones cut at 8.
+function shortName(n, all) {
+  const full = String(n).trim(), w = full.split(/\s+/)[0] || '?', cut = x => x.length > 8 ? x.slice(0, 7) + '…' : x;
+  return all.some(o => o !== n && String(o).trim().split(/\s+/)[0] === w) ? cut(full) : cut(w);
+}
 function cmdHtml(g, st, names) {
   const list = Object.entries(st.cmd).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]); if (!list.length) return '';
   return `<span class="cmico" aria-hidden="true">⚔</span>` + list.map(([v, dmg], k) => {
     const j = Math.floor(v / 2), d = deck(g.seats[j]?.deck), col = d?.colors ? MANA_COLOR[d.colors[0]] : '#9D6BD6';
     const cmdr = d?.commanders?.[v % 2], title = `${dmg}/21 commander damage from ${names[j] ?? '?'}${cmdr ? ` (${cmdr})` : ''}`;
-    return `<span class="cm${k === 0 && list.length > 1 ? ' top' : ''}${dmg >= 15 ? ' hot' : ''}" style="--c:${col}" title="${esc(title)}"><i></i>${esc(shortName(names[j] ?? '?'))}${v % 2 ? '²' : ''} <b>${dmg}</b></span>`;
+    return `<span class="cm${k === 0 && list.length > 1 ? ' top' : ''}${dmg >= 15 ? ' hot' : ''}" style="--c:${col}" title="${esc(title)}"><i></i>${esc(shortName(names[j] ?? '?', names))}${v % 2 ? ' <small>2nd</small>' : ''} <b>${dmg}</b></span>`;
   }).join('');
 }
 // The centre button sits where several panels meet. Names, Mana/••• buttons, chips and the mana bar in a panel slide
@@ -1175,10 +1185,11 @@ function openKeypad(i, life) {
 
 function openCounters(i) {
   const el = $('#p' + i); el.querySelector('.inpanel')?.remove();
-  el.insertAdjacentHTML('beforeend', `<div class="inpanel counters"><div class="row" style="flex-wrap:nowrap;margin-bottom:6px"><b class="grow ellipsis" style="font-size:18px">${esc(pname(live().seats[i].player))}</b><button class="pill small" data-cdone>Done</button></div><div class="scroll"></div></div>`);
+  el.insertAdjacentHTML('beforeend', `<div class="inpanel counters"><div class="row" style="flex-wrap:nowrap;margin-bottom:6px"><b class="grow ellipsis" style="font-size:18px">${esc(pname(live().seats[i].player))}</b><button class="pill sec small" data-cmana>Mana pool</button><button class="pill small" data-cdone>Done</button></div><div class="scroll"></div></div>`);
   const box = el.querySelector('.inpanel');
   box.addEventListener('click', e => {
     if (e.target.closest('[data-cdone]')) { box.remove(); return; }
+    if (e.target.closest('[data-cmana]')) { box.remove(); panelState[i].mana = true; refreshPlay(); return; }
     if (e.target.closest('[data-keypad]')) { box.remove(); openKeypad(i, panelState[i].life); return; }
     const b = e.target.closest('[data-ev]'); if (!b) return;
     const [k, s, d, v, blame] = JSON.parse(b.dataset.ev);
@@ -1422,7 +1433,7 @@ const MENU_VIEWS = {
     const row = (g, what) => `<div class="gest"><b>${g}</b><span>${what}</span></div>`;
     return `<div class="label">Life (on a player's panel)</div>
     ${row('Tap left / right half', '−1 / +1 when you lift your finger. Taps count around the big number, not in the name strip along the top or right next to the centre button')}
-    ${row('Hold still', 'keeps going: 1s, then 5s, then 10s. Rest a finger and then swipe: the hold is taken back and it is a drag')}
+    ${row('Hold still', 'after half a second it starts counting: 1 a step, then 5, then 10. Rest a finger and then swipe: whatever the hold added is taken back and it is a drag')}
     ${row('Pull up / down', '±10, more the further you pull. The number shows before you let go; sideways or short moves do nothing')}
     ${row('••• then ⌨', 'keypad: add, subtract or set an exact life total')}
     <div class="label">Damage</div>
@@ -1432,7 +1443,7 @@ const MENU_VIEWS = {
     ${row('"Who?" after a loss', 'tag who did it and how')}
     <div class="label">Centre button</div>
     ${row('Tap', 'this menu')}
-    ${row('Double-tap', 'next turn (the menu also has Next turn)')}
+    ${row('Double-tap', 'next turn (the menu also has Next turn). A third quick tap does nothing')}
     ${row('Hold (about 1 s)', 'undo the last change (it tells you what it undid)')}
     <div class="label">Phone</div>
     ${row('Shake hard 3 times', 'asks to restart with the same players (turn on under Table on iPhone)')}
@@ -1631,7 +1642,7 @@ function renderSettings() {
     <div class="row"><button class="pill sec" data-act="exportFile">Save backup file</button><label class="pill sec" style="cursor:pointer">Load backup file<input type="file" accept=".json,application/json" id="importFile" hidden></label></div></div>
   <div class="glass"><div class="label">Home screen</div><p class="muted small">${isStandalone() ? 'Running as an installed app.' : 'Install it so it opens full screen and works offline.'}</p><button class="pill sec" data-act="install">How to add it to your home screen</button></div>
   <div class="glass"><div class="label">Android tablet</div><p class="muted small">There's also an Android app with the same games and Elo.</p><a class="pill sec" style="display:inline-block;text-decoration:none" href="../">Download page</a></div>
-  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261211-9940f192) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
+  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261211-2be6c9b4) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
 }
 ACT.pullWeb = async a => { a.disabled = true; a.textContent = 'Pulling…'; try { toast(await pullWebsite(), 5000); } catch (e) { toast('Could not reach the website. Try again with signal.'); } render(); };
 ACT.exportFile = async () => {
