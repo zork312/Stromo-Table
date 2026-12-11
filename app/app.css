@@ -348,3 +348,4 @@ html.rot #toast { left: auto; right: 10px; top: 50%; transform: translateY(-50%)
 .manabar.tiny { gap: 2px; padding: 3px 4px; } .manabar.tiny .mana { width: 25px; height: 25px; font-size: 11px; }
 .panel.out .life { opacity: .12; }
 @container (max-width: 300px) { .mini[data-mana] { display: none; } }
+.panel.tagging .chips { visibility: hidden; }

@@ -771,11 +771,11 @@ function bindCenter(c) {
   // Double-tap = the second press comes within 400 ms of the first release (however long each press is).
   // Taps right after a double-tap are ignored, so a habit third tap doesn't open the menu over the table.
   let lastUp = 0, quietUntil = 0, second = false, quiet = false;
-  c.addEventListener('pointerdown', () => { const t = now(); quiet = t < quietUntil; second = !quiet && t - lastUp < 400 && !!single; }, true);
+  c.addEventListener('pointerdown', () => { const t = now(); quiet = t < quietUntil; second = !quiet && t - lastUp < 400 && !!single; if (second) { clearTimeout(single); single = null; } }, true);   // a second press, however long, never lets the menu open under it
   c.addEventListener('pointerup', () => {
     clearTimeout(h); if (held) return;
     const t = now(); if (quiet) return;
-    if (second) { clearTimeout(single); single = null; lastUp = 0; quietUntil = t + 350; event('turn'); const s = replay(live()); toast(`Next turn: ${pname(live().seats[s.active].player)}`, 1500); return; }
+    if (second) { lastUp = 0; quietUntil = t + 350; event('turn'); const s = replay(live()); toast(`Next turn: ${pname(live().seats[s.active].player)}`, 1500); return; }
     lastUp = t; clearTimeout(single); single = setTimeout(() => { single = null; openMenu('turn'); }, 400);
   });
   c.addEventListener('contextmenu', e => e.preventDefault());
@@ -1033,6 +1033,10 @@ function refreshPlay() {
     if (active) el.querySelector('.timer').textContent = mmss(now() - s.turnStartedAt);
     const li = lastLossIdx(g, i), le = g.events[li];
     el.querySelector('[data-tag]').hidden = !(le && le.src == null && !le.ty && now() - le.t < TAG_MS && !out);
+    // If the "Who?" button lands on the commander pills (small panels), the pills step aside until it goes.
+    el.classList.remove('tagging'); const tb = el.querySelector('[data-tag]');
+    if (!tb.hidden) { const A = tb.getBoundingClientRect(), B = el.querySelector('.chips').getBoundingClientRect();
+      if (A.left < B.right && B.left < A.right && A.top < B.bottom && B.top < A.bottom) el.classList.add('tagging'); }
     el.querySelector('.outwhy').textContent = out ? ({ commander: '21 commander damage', poison: '10 poison', conceded: 'conceded', mill: 'decked out (mill)' }[st.outHow] || '0 life') + ` · turn ${st.outTurn}` : '';
     // mana bar
     const mb = el.querySelector('.manabar');
@@ -1642,7 +1646,7 @@ function renderSettings() {
     <div class="row"><button class="pill sec" data-act="exportFile">Save backup file</button><label class="pill sec" style="cursor:pointer">Load backup file<input type="file" accept=".json,application/json" id="importFile" hidden></label></div></div>
   <div class="glass"><div class="label">Home screen</div><p class="muted small">${isStandalone() ? 'Running as an installed app.' : 'Install it so it opens full screen and works offline.'}</p><button class="pill sec" data-act="install">How to add it to your home screen</button></div>
   <div class="glass"><div class="label">Android tablet</div><p class="muted small">There's also an Android app with the same games and Elo.</p><a class="pill sec" style="display:inline-block;text-decoration:none" href="../">Download page</a></div>
-  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261211-2be6c9b4) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
+  <div class="glass"><div class="label">This device</div><p class="muted small">App version 0.2.0 (web 20261211-91c64e83) · device ${esc(S.meta.device)}</p><button class="pill sec small" data-act="checkUpdate">Check for updates</button> <button class="pill sec small" data-act="wipe">Erase data on this device…</button></div>`;
 }
 ACT.pullWeb = async a => { a.disabled = true; a.textContent = 'Pulling…'; try { toast(await pullWebsite(), 5000); } catch (e) { toast('Could not reach the website. Try again with signal.'); } render(); };
 ACT.exportFile = async () => {

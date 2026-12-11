@@ -68,6 +68,9 @@ for (const [w, h, label] of [[412, 891, 'phone upright'], [1180, 820, 'tablet']]
   const t0 = (await st()).turn;
   for (const k of [0, 1, 2]) { await p.mouse.move(cx, cy); await p.mouse.down(); await p.waitForTimeout(120); await p.mouse.up(); await p.waitForTimeout(k < 2 ? 220 : 700); }
   ok((await st()).turn === t0 + 1 && !(await p.locator('.sheet').count()), `${label}: slow double-tap = next turn, and a third tap doesn't open the menu`);
+  const t1 = (await st()).turn;   // very relaxed double-tap: 150 ms presses, 280 ms apart (second press still down when the menu timer would fire)
+  for (const k of [0, 1]) { await p.mouse.move(cx, cy); await p.mouse.down(); await p.waitForTimeout(150); await p.mouse.up(); await p.waitForTimeout(k ? 700 : 280); }
+  ok((await st()).turn === t1 + 1 && !(await p.locator('.sheet').count()), `${label}: very relaxed double-tap = next turn, no menu`);
   await p.mouse.click(cx, cy); await p.waitForTimeout(600);
   ok(await p.locator('.sheet').count() === 1, `${label}: a single tap still opens the menu`);
   await p.click('.sheet [data-act="closeDialog"]');
