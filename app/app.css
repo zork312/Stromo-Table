@@ -341,3 +341,8 @@ html.rot #toast { left: auto; right: 10px; top: 50%; transform: translateY(-50%)
 .cm.top { border-color: rgba(255,217,138,.55); } .cm.top b { color: var(--gold); }
 .cm.hot { border-color: var(--bad); } .cm.hot b { color: var(--hot); }
 .smseat.end { flex-direction: column; justify-content: center; }
+.cm { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.who.tight [data-mana] { display: none; } .who.tight .names span { display: none; }
+.chips.tight .cm:not(:first-of-type) { display: none; }
+@container (max-height: 170px) { .manabar { gap: 3px; padding: 4px 5px; } .mana { width: 30px; height: 30px; font-size: 13px; } }
+.manabar.tiny { gap: 2px; padding: 3px 4px; } .manabar.tiny .mana { width: 25px; height: 25px; font-size: 11px; }

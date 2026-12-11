@@ -707,7 +707,7 @@ function layout(n, portrait) {
     if (n === 5 && ends) return L(3, 2, [[0, 0, 0, 1, 2, 180], [1, 1, 1, 1, 1, 270], [2, 2, 1, 1, 1, 270], [3, 2, 0, 1, 1, 90], [4, 1, 0, 1, 1, 90]], 50, 66.67);
     if (n === 5) return L(6, 2, [[0, 0, 1, 2, 1, 270], [1, 2, 1, 2, 1, 270], [2, 4, 1, 2, 1, 270], [3, 3, 0, 3, 1, 90], [4, 0, 0, 3, 1, 90]]);
     if (n === 6 && ends) return L(4, 2, [[0, 0, 0, 1, 2, 180], [1, 1, 1, 1, 1, 270], [2, 2, 1, 1, 1, 270], [3, 3, 0, 1, 2], [4, 2, 0, 1, 1, 90], [5, 1, 0, 1, 1, 90]]);
-    if (n === 6) return L(3, 2, [[0, 0, 1, 1, 1, 270], [1, 1, 1, 1, 1, 270], [2, 2, 1, 1, 1, 270], [3, 2, 0, 1, 1, 90], [4, 1, 0, 1, 1, 90], [5, 0, 0, 1, 1, 90]]);
+    if (n === 6) return L(3, 2, [[0, 0, 1, 1, 1, 270], [1, 1, 1, 1, 1, 270], [2, 2, 1, 1, 1, 270], [3, 2, 0, 1, 1, 90], [4, 1, 0, 1, 1, 90], [5, 0, 0, 1, 1, 90]], 50, 66.67);
     return L(2, 1, [[0, 0, 0], [1, 1, 0]]);
   }
   if (n === 3) return L(2, 2, [[0, 0, 0], [1, 0, 1], [2, 1, 0, 1, 2]]);
@@ -715,7 +715,7 @@ function layout(n, portrait) {
   if (n === 5 && ends) return L(2, 3, [[0, 0, 0, 2, 1, 90], [1, 0, 1], [2, 0, 2], [3, 1, 2], [4, 1, 1]], 66.67);
   if (n === 5) return L(2, 6, [[0, 0, 0, 1, 2], [1, 0, 2, 1, 2], [2, 0, 4, 1, 2], [3, 1, 3, 1, 3], [4, 1, 0, 1, 3]]);
   if (n === 6 && ends) return L(2, 4, [[0, 0, 0, 2, 1, 90], [1, 0, 1], [2, 0, 2], [3, 0, 3, 2, 1, 270], [4, 1, 2], [5, 1, 1]]);
-  if (n === 6) return L(2, 3, [[0, 0, 0], [1, 0, 1], [2, 0, 2], [3, 1, 2], [4, 1, 1], [5, 1, 0]]);
+  if (n === 6) return L(2, 3, [[0, 0, 0], [1, 0, 1], [2, 0, 2], [3, 1, 2], [4, 1, 1], [5, 1, 0]], 66.67);
   return L(2, 1, [[0, 0, 0], [1, 1, 0]]);
 }
 const SHAPES = [['ends', 'End seats + 2×2'], ['sides', 'Long sides only']];
@@ -1044,6 +1044,7 @@ function refreshPlay() {
       <div class="row"><button class="pill sec" data-act="keepPlaying">Keep playing</button><button class="pill" data-act="toEnd">Record result</button></div>`);
   }
   if (!isOver(s)) overPrompt = true;
+  clearCenter();
 }
 ACT.keepPlaying = () => { overPrompt = false; closeDialog(); };
 ACT.toEnd = () => { closeDialog(); go('end'); };
@@ -1056,6 +1057,55 @@ function cmdHtml(g, st, names) {
     const cmdr = d?.commanders?.[v % 2], title = `${dmg}/21 commander damage from ${names[j] ?? '?'}${cmdr ? ` (${cmdr})` : ''}`;
     return `<span class="cm${k === 0 && list.length > 1 ? ' top' : ''}${dmg >= 15 ? ' hot' : ''}" style="--c:${col}" title="${esc(title)}"><i></i>${esc(shortName(names[j] ?? '?'))}${v % 2 ? '²' : ''} <b>${dmg}</b></span>`;
   }).join('');
+}
+// The centre button sits where several panels meet. Names, Mana/••• buttons, chips and the mana bar in a panel slide
+// sideways (or get narrower) so they never sit under it. Works in each panel's own turned frame.
+const CENTER_GAP = 8;
+function clearCenter() {
+  const c = $('#center')?.getBoundingClientRect(); if (!c || !c.width) return;
+  const bx = c.left + c.width / 2, by = c.top + c.height / 2, R = c.width / 2 + CENTER_GAP;
+  for (const el of document.querySelectorAll('#play .panel')) {
+    const r = el.getBoundingClientRect(), W = el.clientWidth, H = el.clientHeight; if (!r.width) continue;
+    const fx = (bx - r.left) / r.width, fy = (by - r.top) / r.height;
+    const turn = ((renderPlay.rot ? 90 : 0) + (+el.dataset.rot || 0)) % 360;
+    const lx = W * { 0: fx, 90: fy, 180: 1 - fx, 270: 1 - fy }[turn], ly = H * { 0: fy, 90: 1 - fx, 180: 1 - fy, 270: fx }[turn];
+    const lb = el.querySelector('.lifebox');
+    // The open mana bar moves to whichever corner is clear (bottom left, bottom right, then under the name strip).
+    const mb = el.querySelector('.manabar'); if (mb) {
+      const who = el.querySelector('.who'), below = who ? who.offsetTop + who.offsetHeight + 4 : 8;
+      mb.classList.remove('tiny');
+      const place = () => { for (const pos of [{ left: '8px', bottom: '8px' }, { right: '8px', bottom: '8px' }, { left: '8px', top: below + 'px' }, { right: '8px', top: below + 'px' }]) {
+        Object.assign(mb.style, { left: 'auto', right: 'auto', top: 'auto', bottom: 'auto' }, pos);
+        if (!hit(mb)) return true;
+      } };
+      if (!place()) { mb.classList.add('tiny'); if (!place()) Object.assign(mb.style, { left: '8px', right: 'auto', top: 'auto', bottom: '8px' }); }   // very small panels: smaller mana buttons
+    }
+    for (const [sel, side] of [['.who', 'right'], ['.chips', 'right']]) {
+      const e = el.querySelector(sel); if (!e) continue;
+      e.style[side] = ''; e.style.maxWidth = ''; e.classList.remove('tight');
+      const span = hit(e); if (!span) continue;
+      const [x0, x1] = span, pad = parseFloat(getComputedStyle(e)[side]) || 8;
+      // Room on the anchored side of the button and on the far side: use whichever is bigger.
+      const near = side === 'right' ? W - pad - x1 : x0 - pad, far = side === 'right' ? x0 - 8 : W - x1 - 8;
+      if (near >= far && near > 0) e.style.maxWidth = `${Math.floor(near)}px`;
+      else { e.style[side] = `${Math.ceil(side === 'right' ? W - x0 : x1)}px`; e.style.maxWidth = `${Math.max(0, Math.floor(far))}px`; }
+      if (e.scrollWidth > e.clientWidth + 1 || e.offsetWidth > parseFloat(e.style.maxWidth)) e.classList.add('tight');   // still too wide: drop the extras
+    }
+    // The life number: slide it sideways off the button.
+    if (lb) {
+      lb.style.translate = ''; const span = hit(lb);
+      if (span) { const l = lb.offsetLeft - lb.offsetWidth / 2, rr = l + lb.offsetWidth;   // offsetLeft is the 62% point (translate -50%)
+        const dx = lx < (l + rr) / 2 ? Math.min(span[1] - l, W - 4 - rr) : -Math.min(rr - span[0], l - 4);
+        lb.style.translate = `${Math.round(dx)}px 0`; }
+    }
+    function hit(e) {   // the button's horizontal span at this element's height, if they overlap
+      const top = e === lb ? e.offsetTop - e.offsetHeight / 2 : e.offsetTop, bot = top + e.offsetHeight, yy = Math.min(Math.max(ly, top), bot);
+      if (Math.abs(yy - ly) >= R) return null;
+      const hc = Math.sqrt(R * R - (yy - ly) ** 2), x0 = lx - hc, x1 = lx + hc;
+      const left = e === lb ? e.offsetLeft - e.offsetWidth / 2 : e.offsetLeft, right = left + e.offsetWidth;
+      return right <= x0 || left >= x1 ? null : [x0, x1];
+    }
+  }
 }
 function swapArt(img, src) {
   const pre = new Image(); pre.onload = () => { img.style.opacity = '0'; setTimeout(() => { img.src = src; img.style.opacity = ''; }, 250); }; pre.src = src;
@@ -1079,7 +1129,8 @@ function placeCrown(i) {
 }
 addEventListener('resize', () => { if (S.screen === 'play' && live()) { clearTimeout(placeCrown.h); placeCrown.h = setTimeout(() => {
   const rot = wantRot(), portrait = !rot && innerHeight > innerWidth;
-  if (portrait !== renderPlay.portrait || rot !== renderPlay.rot) { renderPlay(); if ($('.sheet')) openMenu(); } else { applyRot(); live().seats.forEach((_, i) => placeCrown(i)); } }, 150); } });
+  if (portrait !== renderPlay.portrait || rot !== renderPlay.rot) { renderPlay(); if ($('.sheet')) openMenu(); } else { applyRot(); live().seats.forEach((_, i) => placeCrown(i)); clearCenter(); } }, 150); } });
+document.fonts?.ready?.then(() => { if (S.screen === 'play' && live()) clearCenter(); });
 
 function manaBarHtml(i) {
   return `<div class="manabar">${[...MANA].map((c, m) => `<button class="mana ${c}" data-m="${m}">${c}</button>`).join('')}<button class="mana clear" data-mclear aria-label="Empty mana pool">✕</button></div>`;
